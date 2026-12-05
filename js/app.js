@@ -101,9 +101,22 @@ async function openFolder(folder) {
   if (!name && cfgs.length > 1) name = await chooseConfig(cfgs);
   if (!name) {
     if (cfgs.length === 0) {
+      // Say what the browser listed (counts and file types only), to tell a browser that hides
+      // files apart from a wrong folder.
+      const files = entries.filter((e) => e.kind === 'file');
+      const types = new Map();
+      for (const f of files) {
+        const dot = f.name.lastIndexOf('.');
+        const ext = dot > 0 ? f.name.substring(dot).toLowerCase() : '(none)';
+        types.set(ext, (types.get(ext) || 0) + 1);
+      }
+      const typeList = [...types].sort((a, b) => a[0].localeCompare(b[0])).map(([e, n]) => `${e} ${n}`).join(', ');
       showMessage('DrawMap - configuration',
         `${CONFIG_FILE_NAME} was not found in the folder "${folder.name}".\n\n` +
-        'Put the configuration file in the folder that holds the Shape files (or in a folder above them) and open that folder.');
+        'Put the configuration file in the folder that holds the Shape files (or in a folder above them) and open that folder.\n\n' +
+        `The browser listed ${files.length} files and ${entries.length - files.length} folders there` +
+        (typeList ? ` (file types: ${typeList})` : '') + `; read with: ${folder.mode || 'unknown'}; ` +
+        `browser: ${navigator.userAgent.match(/(Edg|Chrome|Firefox|Safari)\/[\d.]+/)?.[0] || 'unknown'}.`);
     }
     return;
   }

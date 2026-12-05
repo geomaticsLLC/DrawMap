@@ -13,6 +13,7 @@ class HandleFolder {
     this.h = handle;
     this.name = handle.name;
     this.path = path || handle.name;
+    this.mode = 'folder access';
   }
   async entries() {
     const out = [];
@@ -33,6 +34,7 @@ class ListFolder {
   constructor(name, path, node) {
     this.name = name;
     this.path = path;
+    this.mode = 'file list';
     this.node = node;     // {files: Map(name -> File), dirs: Map(name -> node)}
   }
   static fromFileList(fileList) {
@@ -70,6 +72,7 @@ export class HttpFolder {
     this.base = base;
     this.name = name || 'testdata';
     this.path = this.name;
+    this.mode = 'test server';
     this.listing = null;
   }
   async list() {
