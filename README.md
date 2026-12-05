@@ -66,3 +66,4 @@ draw the whole files).
 | `js/geo.js` | UTM to Lat/Lon and geodetic distance. These give the same results as DataService2. |
 | `js/sources.js` | Folder access, and remembering the folder between visits. |
 | `js/testhooks.js`, `tools/devserver.ps1` | Testing on this computer only (`http://localhost:8765/?testdata`). |
+| `tools/set-version.ps1` | Raises the `?v=N` number in the script addresses before each release, so browsers load new files at once. |
