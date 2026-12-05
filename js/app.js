@@ -1,0 +1,857 @@
+// app.js - DrawMap in the browser: draws the Shape file layers named in DrawMap_LinesAndPoints.cfg
+// (LAYER1 on top), each with its own symbol, with the same tools as the desktop DrawMap.
+//
+// The map is a simple equirectangular view: longitude is scaled by cos(middle latitude) so one
+// degree east and one degree north have about the same length on screen.  Zoom 1 shows the whole
+// search box; each Zoom In doubles the scale.  The view center (centerLon, centerLat) is drawn at
+// the center of the map.  All map drawing is in device pixels (CSS pixels x devicePixelRatio).
+// The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
+// side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
+
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile } from './sources.js';
+import { geodeticDistance } from './geo.js';
+
+const MARGIN_MM = 6;
+const MAX_ZOOM = 2 ** 20;
+const MIN_ZOOM = 2 ** -10;
+const PAN_FRACTION = 0.25;          // Each pan click moves the view by this part of the map size.
+const HIGHLIGHT_MS = 2000;
+const OVERSCAN = 0.5;
+const SCALEBAR_MAX_MM = 40;
+const NORTH_ARROW_MM = 14;
+const FEET_PER_MILE = 5280;
+const MEASURE_PROMPT = 'Left-click successive points to measure distance.  Right-click to finish.';
+const ZOOM_PROMPT_1 = 'Zoom Window: left-click one corner of the window.  Esc cancels.';
+const ZOOM_PROMPT_2 = 'Zoom Window: right-click the opposite corner.  Esc cancels.';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('map');
+const ctx = canvas.getContext('2d');
+const ui = {
+  full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'),
+  id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
+  pans: [...document.querySelectorAll('[data-pan]')],
+  prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
+  status: $('statusText'), progress: $('progress'), coords: $('coordText'),
+};
+
+// ---- Worker requests ----
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+const pending = new Map();
+let nextId = 1;
+worker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'progress') { ui.progress.value = m.percent; return; }
+  if (m.type === 'loaded') { settle('load', m, true); return; }
+  if (m.type === 'loadError') { settle('load', m, false); return; }
+  const p = pending.get(m.id);
+  if (!p) return;
+  pending.delete(m.id);
+  if (m.type.endsWith('Error')) p.reject(new Error(m.message));
+  else p.resolve(m);
+};
+worker.onerror = (e) => console.error('Worker error', e.message);
+function settle(key, m, ok) {
+  const p = pending.get(key);
+  if (!p) return;
+  pending.delete(key);
+  if (ok) p.resolve(m); else p.reject(new Error(m.message));
+}
+function request(type, payload, key) {
+  const id = key || nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ ...payload, type, id });
+  });
+}
+
+// ---- State ----
+let cfg = null;             // Parsed configuration (with the files found for each layer).
+let data = null;            // {searchBox, layers: [{isLine, featureCount, ...}], elapsedMs} once loaded.
+let background = [255, 255, 255];
+let zoomFactor = 1;
+let centerLon = 0, centerLat = 0;
+let cosLat = 1, mapScale = 0, offsetX = 0, offsetY = 0;     // screenX = offsetX + (lon - box.minX) * cosLat * mapScale
+let dpr = 1, W = 0, H = 0;                                // Device pixel ratio and map size (device pixels).
+
+let mapImage = null, mapImageView = null;                 // ImageBitmap and the view it was drawn for.
+let renderBusy = false, renderingView = null, failedView = null;
+
+let idMode = false, idBusy = false;
+let measureMode = false, measurePoints = [], measureTotalFeet = 0;
+let zoomWindowMode = false, zoomCornerSet = false, zoomCorner = null, zoomMouse = { x: 0, y: 0 };
+let highlight = null, highlightTimer = 0;
+let dragging = false, dragStart = { x: 0, y: 0 }, dragOffset = { x: 0, y: 0 }, dragMoved = false, lastDragMoved = false;
+let wheelDelta = 0;
+
+// ======================================================================================
+// Opening a folder and loading the layers
+async function openFolder(folder) {
+  let entries;
+  try {
+    entries = await folder.entries();
+  } catch (err) {
+    showMessage('DrawMap', 'The folder cannot be read: ' + err.message);
+    return;
+  }
+  const cfgs = entries.filter((e) => e.kind === 'file' && /\.cfg$/i.test(e.name)).map((e) => e.name);
+  let name = cfgs.find((n) => n.toLowerCase() === CONFIG_FILE_NAME.toLowerCase());
+  if (!name && cfgs.length === 1) name = cfgs[0];
+  if (!name && cfgs.length > 1) name = await chooseConfig(cfgs);
+  if (!name) {
+    if (cfgs.length === 0) {
+      showMessage('DrawMap - configuration',
+        `${CONFIG_FILE_NAME} was not found in the folder "${folder.name}".\n\n` +
+        'Put the configuration file in the folder that holds the Shape files (or in a folder above them) and open that folder.');
+    }
+    return;
+  }
+
+  setStatus(`Reading ${name}...`);
+  const c = parseConfig(await readText(await folder.file(name)));
+  const cache = new Map();
+  for (const lc of c.layers) {
+    const fileName = lc.shapePath.split(/[\\/]/).pop();
+    lc.displayName = `${lc.name} (${fileName})`;
+    if (!/\.shp$/i.test(lc.shapePath)) continue;
+    const found = await findShapeFile(folder, lc.shapePath, cache);
+    if (!found) {
+      c.errors.push(`${lc.name} file not found: ${lc.shapePath} (looked for ${fileName} in the folder "${folder.name}" and its subfolders).`);
+    } else {
+      lc.files = found;
+    }
+  }
+  if (c.errors.length > 0) {
+    setStatus('Configuration problems - see message.');
+    showMessage('DrawMap - configuration', `Problems in ${folder.name}/${name}:\n` + c.errors.map((s) => '  - ' + s).join('\n'));
+    return;
+  }
+  document.title = `DrawMap - ${c.layers.length} layers   (${folder.name}/${name})`;
+  await loadLayers(c);
+}
+
+async function loadLayers(c) {
+  resetMap();
+  cfg = c;
+  background = c.background;
+  ui.start.hidden = true;
+  setStatus('Loading...');
+  ui.progress.value = 0;
+  ui.progress.hidden = false;
+  invalidate();
+  let res;
+  try {
+    res = await request('load', {
+      searchBox: c.useWholeFiles ? null : c.searchBox,
+      layers: c.layers.map((lc) => ({
+        name: lc.name, displayName: lc.displayName, files: lc.files,
+        symbolType: lc.symbolType, symbolTypeGiven: lc.symbolTypeGiven,
+      })),
+    }, 'load');
+  } catch (err) {
+    ui.progress.hidden = true;
+    setStatus('Error - see message.');
+    showMessage('DrawMap', err.message);
+    return;
+  }
+  ui.progress.hidden = true;
+  data = res;
+  const box = data.searchBox;
+  const counts = data.layers.map((l, k) =>
+    `${cfg.layers[k].name}: ${l.featureCount.toLocaleString()} ${l.isLine ? 'lines' : 'points'}`).join(';  ');
+  setStatus(`${counts}   Lat ${box.minY.toFixed(6)} to ${box.maxY.toFixed(6)}, Lon ${box.minX.toFixed(6)} to ${box.maxX.toFixed(6)}  ` +
+    `(${(data.elapsedMs / 1000).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s)` +
+    (cfg.useWholeFiles ? '  - whole Shape files' : ''));
+  showFullExtent();
+}
+
+function resetMap() {
+  setIdMode(false);
+  setMeasureMode(false);
+  setZoomWindowMode(false);
+  data = null;
+  highlight = null;
+  if (mapImage) mapImage.close();
+  mapImage = null;
+  mapImageView = null;
+  failedView = null;
+  setZoom(1);
+}
+
+function chooseConfig(names) {
+  const dlg = $('cfgDlg'), sel = $('cfgSelect');
+  sel.innerHTML = '';
+  for (const n of names) sel.add(new Option(n, n));
+  sel.selectedIndex = 0;
+  return new Promise((resolve) => {
+    dlg.onclose = () => resolve(dlg.returnValue === 'ok' ? sel.value : null);
+    sel.ondblclick = () => dlg.close('ok');
+    dlg.returnValue = '';
+    dlg.showModal();
+  });
+}
+
+// ======================================================================================
+// View
+function showFullExtent() {
+  if (!data) return;
+  const box = data.searchBox;
+  centerLon = (box.minX + box.maxX) / 2;
+  centerLat = (box.minY + box.maxY) / 2;
+  setZoom(1);
+}
+
+function pan(dx, dy) {
+  if (!data || mapScale <= 0) return;
+  centerLon += dx * PAN_FRACTION * W / (cosLat * mapScale);
+  centerLat += dy * PAN_FRACTION * H / mapScale;
+  invalidate();
+}
+
+function setZoom(z) {
+  zoomFactor = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+  const loaded = !!data;
+  ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
+  ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
+  for (const b of [ui.full, ui.zoomWindow, ui.id, ui.measure, ...ui.pans]) b.disabled = !loaded;
+  ui.zoomLabel.textContent = !loaded ? '' : zoomFactor >= 1
+    ? `Zoom: ${Math.round(zoomFactor).toLocaleString()}x`
+    : `Zoom: 1/${Math.round(1 / zoomFactor).toLocaleString()}x`;
+  invalidate();
+}
+
+function marginPx() { return MARGIN_MM * 96 * dpr / 25.4; }
+
+function computeTransform(width, height) {
+  const box = data.searchBox;
+  cosLat = Math.cos((box.minY + box.maxY) / 2 * Math.PI / 180);
+  if (cosLat < 0.01) cosLat = 0.01;
+  const m = marginPx();
+  const w = Math.max(1, width - 2 * m), h = Math.max(1, height - 2 * m);
+  mapScale = Math.min(w / ((box.maxX - box.minX) * cosLat), h / (box.maxY - box.minY)) * zoomFactor;
+  offsetX = width / 2 - (centerLon - box.minX) * cosLat * mapScale;
+  offsetY = height / 2 - (box.maxY - centerLat) * mapScale;
+}
+
+/** The current transform as a view, extended by margin pixels on every side and moved by shift. */
+function currentView(margin, shift) {
+  const box = data.searchBox;
+  const kx = cosLat * mapScale;
+  return {
+    kx, ky: mapScale,
+    ox: offsetX - box.minX * kx + margin + shift.x,
+    oy: offsetY + box.maxY * mapScale + margin + shift.y,
+    width: W + 2 * margin, height: H + 2 * margin, dpr,
+  };
+}
+
+function sameView(a, b) {
+  return a && b && a.ox === b.ox && a.oy === b.oy && a.kx === b.kx && a.ky === b.ky &&
+    a.width === b.width && a.height === b.height && a.dpr === b.dpr;
+}
+
+function targetView() {
+  computeTransform(W, H);
+  return currentView(Math.round(Math.max(W, H) * OVERSCAN), { x: 0, y: 0 });
+}
+
+function toScreen(lon, lat) {
+  const box = data.searchBox;
+  return { x: offsetX + (lon - box.minX) * cosLat * mapScale, y: offsetY + (box.maxY - lat) * mapScale };
+}
+
+function screenToLatLon(p) {
+  const box = data.searchBox;
+  return { lon: box.minX + (p.x - offsetX) / (cosLat * mapScale), lat: box.maxY - (p.y - offsetY) / mapScale };
+}
+
+/** Symbol size (or line width for LINE layers) in device pixels. */
+function dotPixels(k) {
+  const lc = cfg.layers[k];
+  const isLine = data ? data.layers[k].isLine : lc.symbolType === 'LINE';
+  return Math.max(isLine ? 1 : 2, lc.symbolSizeMm * 96 * dpr / 25.4);
+}
+
+function symbolsForWorker() {
+  return cfg.layers.map((lc, k) => ({ sizePx: dotPixels(k), color: lc.color }));
+}
+
+// ======================================================================================
+// Painting
+let paintQueued = false;
+function invalidate() {
+  if (!paintQueued) {
+    paintQueued = true;
+    requestAnimationFrame(paint);
+  }
+}
+
+function fitCanvas() {
+  const r = canvas.getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (w !== canvas.width || h !== canvas.height) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  W = w;
+  H = h;
+}
+
+function paint() {
+  paintQueued = false;
+  fitCanvas();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = cssColor(background);
+  ctx.fillRect(0, 0, W, H);
+  if (!data || W < 2 || H < 2) return;
+
+  // Start a new background drawing if the view has changed (not while dragging: the overscan
+  // margin is shown meanwhile, and the map is redrawn when the button is released).
+  const target = targetView();
+  if (!dragging && (!mapImage || !sameView(mapImageView, target)) && !(renderBusy && sameView(renderingView, target)) &&
+      !sameView(failedView, target)) {
+    startRender(target);
+  }
+  if (mapImage) drawMapImage();
+  if (highlight) drawHighlight();
+  drawMeasureLine();
+  drawZoomWindow();
+  drawScaleBar();
+  drawNorthArrow();
+}
+
+function startRender(v) {
+  if (renderBusy) return;
+  renderBusy = true;
+  renderingView = v;
+  request('render', { view: v, symbols: symbolsForWorker(), background }).then((res) => {
+    renderBusy = false;
+    if (!data) { res.bitmap.close(); return; }
+    if (mapImage) mapImage.close();
+    mapImage = res.bitmap;
+    mapImageView = v;
+    invalidate();
+  }, (err) => {
+    renderBusy = false;
+    failedView = v;
+    ui.coords.textContent = 'Drawing error: ' + err.message;
+  });
+}
+
+/** mapImage where it belongs in the current view (moved by the drag; scaled as a preview). */
+function drawMapImage() {
+  const img = mapImageView;
+  const cur = currentView(0, dragOffset);
+  const sx = cur.kx / img.kx, sy = cur.ky / img.ky;
+  const dx = cur.ox - img.ox * sx, dy = cur.oy - img.oy * sy;
+  if (Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6) {
+    ctx.drawImage(mapImage, Math.round(dx), Math.round(dy));
+  } else {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(mapImage, dx, dy, img.width * sx, img.height * sy);
+    ctx.imageSmoothingEnabled = true;
+  }
+}
+
+function drawSymbol(c, shape, x, y, size) {
+  const h = size / 2;
+  c.beginPath();
+  switch (shape) {
+    case 'SQUARE': c.fillRect(x - h, y - h, size, size); return;
+    case 'TRIANGLE': c.moveTo(x, y - h); c.lineTo(x + h, y + h); c.lineTo(x - h, y + h); c.closePath(); c.fill(); return;
+    case 'DIAMOND': c.moveTo(x, y - h); c.lineTo(x + h, y); c.lineTo(x, y + h); c.lineTo(x - h, y); c.closePath(); c.fill(); return;
+    case 'CROSS':
+      c.lineWidth = Math.max(2, size / 5);
+      c.moveTo(x - h, y); c.lineTo(x + h, y); c.moveTo(x, y - h); c.lineTo(x, y + h); c.stroke(); return;
+    default: c.ellipse(x, y, h, h, 0, 0, 2 * Math.PI); c.fill();
+  }
+}
+
+/** The selected feature in yellow: a point symbol with a dark ring, or the whole line, wider. */
+function drawHighlight() {
+  const size = dotPixels(highlight.layerIndex);
+  if (highlight.parts) {
+    const v = currentView(0, dragOffset);
+    const w = Math.max(4, size + 3);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const [color, width] of [['rgb(105,105,105)', w + 2], ['rgb(255,255,0)', w]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      for (const part of highlight.parts) {
+        for (let i = 0; i < part.length; i += 2) {
+          const x = v.ox + part[i] * v.kx, y = v.oy - part[i + 1] * v.ky;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  } else {
+    const s = toScreen(highlight.lon, highlight.lat);
+    s.x += dragOffset.x;
+    s.y += dragOffset.y;
+    ctx.fillStyle = 'rgb(255,255,0)';
+    ctx.strokeStyle = 'rgb(255,255,0)';
+    drawSymbol(ctx, data.layers[highlight.layerIndex].symbolType, s.x, s.y, size);
+    const ring = size * 0.75 + 2;
+    ctx.strokeStyle = 'rgb(105,105,105)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(s.x, s.y, ring, ring, 0, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+}
+
+function drawMeasureLine() {
+  if (!measureMode || measurePoints.length === 0) return;
+  const pts = measurePoints.map((m) => {
+    const s = toScreen(m.lon, m.lat);
+    return { x: s.x + dragOffset.x, y: s.y + dragOffset.y };
+  });
+  ctx.strokeStyle = 'rgb(0,0,255)';
+  ctx.lineWidth = 2 * dpr;
+  ctx.lineJoin = 'miter';
+  if (pts.length >= 2) {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.stroke();
+  }
+  const r = 3 * dpr;
+  ctx.lineWidth = 1;
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, r, r, 0, 0, 2 * Math.PI);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+function drawZoomWindow() {
+  if (!zoomWindowMode || !zoomCornerSet) return;
+  const a = toScreen(zoomCorner.lon, zoomCorner.lat);
+  const x = Math.min(a.x, zoomMouse.x), y = Math.min(a.y, zoomMouse.y);
+  const w = Math.abs(a.x - zoomMouse.x), h = Math.abs(a.y - zoomMouse.y);
+  ctx.fillStyle = 'rgba(65,105,225,0.16)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgb(65,105,225)';
+  ctx.lineWidth = dpr;
+  ctx.setLineDash([3 * dpr, 1 * dpr]);
+  ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h));
+  ctx.setLineDash([]);
+}
+
+function uiFont(scale = 1, bold = false) {
+  return `${bold ? 'bold ' : ''}${12 * scale * dpr}px "Segoe UI", system-ui, sans-serif`;
+}
+
+/** Ground distance of one screen pixel, east-west along the view center latitude. */
+function metersPerPixel() {
+  if (mapScale <= 0) return 0;
+  const degPerPixel = 1 / (cosLat * mapScale);
+  const pixels = Math.max(1, Math.min(100, 1 / degPerPixel));       // Keep the test line <= 1 degree.
+  const lat = Math.max(-89, Math.min(89, centerLat));
+  return geodeticDistance(lat, centerLon, lat, centerLon + pixels * degPerPixel) / pixels;
+}
+
+function niceNumber(max) {
+  if (max <= 0) return 0;
+  const p = 10 ** Math.floor(Math.log10(max));
+  for (const m of [5, 2, 1]) if (m * p <= max) return m * p;
+  return p;
+}
+
+/** Scale bar centered at the bottom: 4 black/white segments in feet (under 1 mile) or miles. */
+function drawScaleBar() {
+  const mpp = metersPerPixel();
+  if (!(mpp > 0)) return;
+  const pxPerMm = 96 * dpr / 25.4;
+  const maxFeet = SCALEBAR_MAX_MM * pxPerMm * mpp / 0.3048;
+  let length, unit, feet;
+  if (maxFeet < FEET_PER_MILE) {
+    length = niceNumber(maxFeet); unit = 'ft'; feet = length;
+  } else {
+    length = niceNumber(maxFeet / FEET_PER_MILE); unit = length === 1 ? 'mile' : 'miles'; feet = length * FEET_PER_MILE;
+  }
+  if (length <= 0) return;
+  const barW = feet * 0.3048 / mpp, barH = 1.6 * pxPerMm, margin = 4 * pxPerMm;
+  const label = `${length.toLocaleString(undefined, { maximumFractionDigits: 3 })} ${unit}`;
+  ctx.font = uiFont();
+  ctx.textBaseline = 'top';
+  const textH = 15 * dpr;
+  const labelW = ctx.measureText(label).width;
+  const x = Math.round((W - barW) / 2), y = Math.round(H - margin - barH);
+  ctx.fillStyle = 'rgba(255,255,255,0.784)';
+  ctx.fillRect(x - 4 * dpr, y - textH - 4 * dpr, barW + labelW / 2 + 8 * dpr, textH + barH + 8 * dpr);
+  const segW = barW / 4;
+  for (let k = 0; k < 4; k++) {
+    ctx.fillStyle = k % 2 === 0 ? '#000' : '#fff';
+    ctx.fillRect(x + k * segW, y, segW, barH);
+  }
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, Math.round(barW), Math.round(barH));
+  ctx.fillStyle = '#000';
+  ctx.fillText('0', x - ctx.measureText('0').width / 2, y - textH);
+  ctx.fillText(label, x + barW - labelW / 2, y - textH);
+}
+
+/** True north arrow at the upper right (meridians are vertical, so north is straight up). */
+function drawNorthArrow() {
+  const pxPerMm = 96 * dpr / 25.4;
+  const h = NORTH_ARROW_MM * pxPerMm, w = h * 0.5, margin = 4 * pxPerMm;
+  ctx.font = uiFont(1.3, true);
+  ctx.textBaseline = 'top';
+  const nW = ctx.measureText('N').width, nH = 20 * dpr;
+  const cx = W - margin - Math.max(w, nW) / 2;
+  const top = margin + nH;
+  const bw = Math.max(w, nW) + 8 * dpr;
+  ctx.fillStyle = 'rgba(255,255,255,0.784)';
+  ctx.fillRect(cx - bw / 2, margin - 4 * dpr, bw, nH + h + 8 * dpr);
+  const tip = [cx, top], notch = [cx, top + h * 0.75], left = [cx - w / 2, top + h], right = [cx + w / 2, top + h];
+  const poly = (pts, fill) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+  poly([tip, left, notch], '#000');
+  poly([tip, notch, right], '#fff');
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 1;
+  ctx.lineJoin = 'miter';
+  ctx.beginPath();
+  [tip, left, notch, right].forEach((p, i) => (i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fillStyle = '#000';
+  ctx.fillText('N', cx - nW / 2, margin);
+}
+
+// ======================================================================================
+// Modes: ID, Measure Dist and Zoom Window exclude each other.
+function setCursor() {
+  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode);
+}
+
+function showPrompt(text) {
+  ui.prompt.textContent = text;
+  ui.prompt.hidden = text.length === 0;
+}
+
+function setIdMode(on) {
+  if (on && measureMode) setMeasureMode(false);
+  if (on && zoomWindowMode) setZoomWindowMode(false);
+  idMode = on;
+  ui.id.setAttribute('aria-pressed', String(on));
+  setCursor();
+  ui.coords.textContent = on ? 'Click near a symbol (Esc cancels)' : '';
+}
+
+function setMeasureMode(on) {
+  if (on && idMode) setIdMode(false);
+  if (on && zoomWindowMode) setZoomWindowMode(false);
+  measureMode = on;
+  ui.measure.setAttribute('aria-pressed', String(on));
+  measurePoints = [];
+  measureTotalFeet = 0;
+  ui.measureBox.value = '';
+  ui.measureBox.hidden = true;
+  showPrompt(on ? MEASURE_PROMPT : '');
+  setCursor();
+  invalidate();
+}
+
+function setZoomWindowMode(on) {
+  if (on && idMode) setIdMode(false);
+  if (on && measureMode) setMeasureMode(false);
+  zoomWindowMode = on;
+  zoomCornerSet = false;
+  ui.zoomWindow.setAttribute('aria-pressed', String(on));
+  setCursor();
+  showPrompt(on ? ZOOM_PROMPT_1 : '');
+  invalidate();
+}
+
+function addMeasurePoint(p) {
+  if (mapScale <= 0) return;
+  const pt = screenToLatLon(p);
+  measurePoints.push(pt);
+  if (measurePoints.length >= 2) {
+    const a = measurePoints[measurePoints.length - 2];
+    const feet = geodeticDistance(a.lat, a.lon, pt.lat, pt.lon) / 0.3048;
+    measureTotalFeet += feet;
+    const f1 = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const line = `Segment ${measurePoints.length - 1}:  ${f1(feet)} ft    Total:  ${f1(measureTotalFeet)} ft`;
+    ui.measureBox.value += (ui.measureBox.value.length > 0 ? '\n' : '') + line;
+    ui.measureBox.hidden = false;
+    ui.measureBox.style.top = (ui.prompt.offsetTop + ui.prompt.offsetHeight + 8) + 'px';
+    ui.measureBox.scrollTop = ui.measureBox.scrollHeight;
+  }
+  invalidate();
+}
+
+function zoomWindowClick(button, p) {
+  if (mapScale <= 0) return;
+  if (button === 0) {
+    zoomCorner = screenToLatLon(p);
+    zoomCornerSet = true;
+    zoomMouse = p;
+    showPrompt(ZOOM_PROMPT_2);
+    invalidate();
+  } else if (button === 2 && zoomCornerSet) {
+    const a = toScreen(zoomCorner.lon, zoomCorner.lat);
+    const rectW = Math.abs(p.x - a.x), rectH = Math.abs(p.y - a.y);
+    if (rectW < 3 * dpr || rectH < 3 * dpr) return;        // Too small: wait for another right-click.
+    const b = screenToLatLon(p);
+    const m = marginPx();
+    const ratio = Math.min(Math.max(1, W - 2 * m) / rectW, Math.max(1, H - 2 * m) / rectH);
+    centerLon = (zoomCorner.lon + b.lon) / 2;
+    centerLat = (zoomCorner.lat + b.lat) / 2;
+    setZoomWindowMode(false);                               // Pop the button out.
+    setZoom(zoomFactor * ratio);
+  }
+}
+
+// ---- ID ----
+async function identify(p) {
+  setIdMode(false);
+  computeTransform(W, H);
+  const v = currentView(0, { x: 0, y: 0 });
+  const halves = cfg.layers.map((_, k) => dotPixels(k) / 2);
+  const sel = (await request('nearest', { view: v, x: p.x, y: p.y, halves })).result;
+  if (!sel) {
+    showMessage('ID', 'There is no map feature in the map area.');
+    return;
+  }
+  highlight = sel;
+  clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => { highlight = null; invalidate(); }, HIGHLIGHT_MS);
+  invalidate();
+
+  idBusy = true;
+  document.body.style.cursor = 'progress';
+  let rec;
+  try {
+    rec = await request('record', { layerIndex: sel.layerIndex, record: sel.record });
+  } catch (err) {
+    showMessage('ID', err.message);
+    return;
+  } finally {
+    idBusy = false;
+    document.body.style.cursor = '';
+  }
+  showRecord(sel, rec);
+}
+
+function showRecord(sel, rec) {
+  $('recordTitle').textContent = `DBF Record ${sel.record.toLocaleString()}`;
+  $('recordInfo').textContent = `${cfg.layers[sel.layerIndex].displayName}\n` +
+    `Record ${sel.record.toLocaleString()}   Lat ${sel.lat.toFixed(6)}   Lon ${sel.lon.toFixed(6)}` +
+    (rec.deleted ? '\n(This record is marked as deleted in the .DBF file.)' : '');
+  const body = $('recordTable').tBodies[0];
+  body.innerHTML = '';
+  for (const f of rec.fields) {
+    const tr = body.insertRow();
+    tr.insertCell().textContent = f.name;
+    tr.insertCell().textContent = f.value;
+  }
+  $('recordCopy').onclick = () => {
+    navigator.clipboard.writeText(rec.fields.map((f) => `${f.name}\t${f.value}`).join('\n')).catch(() => {});
+  };
+  $('recordDlg').showModal();
+}
+
+function showMessage(title, text) {
+  $('msgTitle').textContent = title;
+  $('msgText').textContent = text;
+  const dlg = $('msgDlg');
+  if (!dlg.open) dlg.showModal();
+}
+
+function setStatus(text) {
+  ui.status.textContent = text;
+  ui.status.title = text;
+}
+
+// ======================================================================================
+// Mouse and keyboard
+function eventPos(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * dpr, y: (e.clientY - r.top) * dpr };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.focus();
+  lastDragMoved = false;
+  // In ID mode the click selects a feature; in Zoom Window mode it sets a corner.
+  if (e.button !== 0 || idMode || zoomWindowMode || !data || mapScale <= 0) return;
+  dragging = true;
+  dragMoved = false;
+  dragStart = eventPos(e);
+  dragOffset = { x: 0, y: 0 };
+  canvas.setPointerCapture(e.pointerId);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!data || mapScale <= 0) return;
+  const p = eventPos(e);
+  if (dragging) {
+    const dx = p.x - dragStart.x, dy = p.y - dragStart.y;
+    if (!dragMoved && (Math.abs(dx) > 3 * dpr || Math.abs(dy) > 3 * dpr)) {
+      dragMoved = true;
+      canvas.classList.add('move');
+    }
+    if (dragMoved) {
+      dragOffset = { x: Math.round(dx), y: Math.round(dy) };
+      invalidate();
+    }
+  }
+  if (zoomWindowMode && zoomCornerSet) {
+    zoomMouse = p;
+    invalidate();
+  }
+  if (!idMode) {
+    const ll = screenToLatLon({ x: p.x - dragOffset.x, y: p.y - dragOffset.y });
+    ui.coords.textContent = `Lat ${ll.lat.toFixed(6)}  Lon ${ll.lon.toFixed(6)}`;
+  }
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  const p = eventPos(e);
+  if (zoomWindowMode) {
+    zoomWindowClick(e.button, p);
+  } else if (e.button === 0) {
+    endDrag();
+    if (measureMode && !lastDragMoved) addMeasurePoint(p);
+    else if (idMode && !idBusy && data) identify(p);
+  } else if (e.button === 2 && measureMode) {
+    setMeasureMode(false);              // Right-click ends measuring.
+  }
+});
+canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('lostpointercapture', endDrag);
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function endDrag() {
+  if (!dragging) return;
+  dragging = false;
+  lastDragMoved = dragMoved;
+  dragMoved = false;
+  canvas.classList.remove('move');
+  const d = dragOffset;
+  dragOffset = { x: 0, y: 0 };
+  if (d.x !== 0 || d.y !== 0) {
+    centerLon -= d.x / (cosLat * mapScale);
+    centerLat += d.y / mapScale;
+  }
+  invalidate();
+}
+
+// Each wheel notch forward zooms in (x2), back zooms out; the point under the mouse becomes the
+// center of the zoomed map.  Touchpads send less than a notch at a time, so movement adds up.
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (!data || mapScale <= 0) return;
+  const unit = e.deltaMode === 1 ? 100 / 3 : e.deltaMode === 2 ? 300 : 1;
+  wheelDelta -= e.deltaY * unit;
+  const n = wheelDelta / 100;                       // A notch can arrive as 99.9999997 on scaled displays.
+  const notches = Math.trunc(n + Math.sign(n) * 0.001);
+  if (notches === 0) return;
+  wheelDelta -= notches * 100;
+  const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoomFactor * 2 ** notches));
+  if (newZoom === zoomFactor) return;
+  const ll = screenToLatLon(eventPos(e));
+  centerLon = ll.lon;
+  centerLat = ll.lat;
+  setZoom(newZoom);
+}, { passive: false });
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  if (idMode) setIdMode(false);
+  else if (measureMode) setMeasureMode(false);
+  else if (zoomWindowMode) setZoomWindowMode(false);
+  else return;
+  e.preventDefault();
+});
+
+// ---- Buttons ----
+ui.full.onclick = showFullExtent;
+ui.zoomIn.onclick = () => setZoom(zoomFactor * 2);
+ui.zoomOut.onclick = () => setZoom(zoomFactor / 2);
+ui.zoomWindow.onclick = () => { if (data) setZoomWindowMode(!zoomWindowMode); };
+for (const b of ui.pans) {
+  const [dx, dy] = b.dataset.pan.split(',').map(Number);
+  b.onclick = () => pan(dx, dy);
+}
+ui.id.onclick = () => { if (data && !idBusy) setIdMode(!idMode); };
+ui.measure.onclick = () => { if (data) setMeasureMode(!measureMode); };
+
+async function chooseFolder() {
+  if (canPickFolder) {
+    let folder;
+    try {
+      folder = await pickFolder();
+    } catch (err) {
+      if (err.name !== 'AbortError') showMessage('DrawMap', 'The folder cannot be opened: ' + err.message);
+      return;
+    }
+    await openFolder(folder);
+  } else {
+    $('folderInput').click();
+  }
+}
+ui.open.onclick = chooseFolder;
+$('btnStartOpen').onclick = chooseFolder;
+$('folderInput').onchange = (e) => {
+  if (e.target.files.length > 0) openFolder(folderFromFileList(e.target.files));
+  e.target.value = '';
+};
+
+new ResizeObserver(invalidate).observe($('mapArea'));
+window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener?.('change', invalidate);
+
+// ---- Start: reopen the folder of the last visit if the browser allows it. ----
+async function start() {
+  setZoom(1);
+  $('browserNote').hidden = canPickFolder;
+  const params = new URLSearchParams(location.search);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  if (local && params.has('testdata')) {
+    const m = await import('./testhooks.js');
+    m.install({ openFolder, request, getState, setView, invalidate });
+    return;
+  }
+  const stored = await storedFolder();
+  if (!stored) return;
+  if (await stored.granted()) {
+    try { await openFolder(await stored.open()); return; } catch { /* Ask with the button below. */ }
+  }
+  const btn = $('btnReopen');
+  btn.textContent = `Open "${stored.name}" again`;
+  $('reopenRow').hidden = false;
+  btn.onclick = async () => {
+    try {
+      await openFolder(await stored.open());
+    } catch (err) {
+      showMessage('DrawMap', err.message);
+    }
+  };
+}
+
+// ---- For the test page (testhooks.js) ----
+function getState() {
+  return { cfg, data, zoomFactor, centerLon, centerLat, W, H, dpr, mapImageView, renderBusy, symbols: cfg ? symbolsForWorker() : null };
+}
+function setView(z, lon, lat) {
+  if (lon !== undefined) { centerLon = lon; centerLat = lat; }
+  setZoom(z);
+}
+
+start();

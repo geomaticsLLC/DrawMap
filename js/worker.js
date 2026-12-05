@@ -1,0 +1,713 @@
+// worker.js - runs in a Web Worker so the page never waits for it.
+//   load     read every layer's Shape file (points, lines, polygons) and keep its features
+//            inside the search box (or all of them) as Lat/Lon
+//   render   draw the map for a view into an image (LAYER1 on top)
+//   nearest  the feature drawn nearest a screen position (ID button)
+//   record   one DBF record (ID button)
+// Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
+// with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
+
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js';
+
+const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
+const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
+const SUB = 4;                          // Point symbols are placed to 1/4 pixel.
+
+let layers = [];                        // Loaded layers, LAYER1 first.
+let searchBox = null;
+
+self.onmessage = async (e) => {
+  const m = e.data;
+  try {
+    if (m.type === 'load') await load(m);
+    else if (m.type === 'render') render(m);
+    else if (m.type === 'nearest') nearest(m);
+    else if (m.type === 'record') await record(m);
+    else if (m.type === 'renderTest') renderTest(m);
+    else if (m.type === 'idTest') await idTest(m);
+  } catch (err) {
+    self.postMessage({ type: m.type + 'Error', id: m.id, message: String((err && err.message) || err) });
+  }
+};
+
+// ======================================================================================
+// Reading files
+function openSource(desc) {
+  if (desc.kind === 'file') {
+    return { size: desc.file.size, read: (s, e) => desc.file.slice(s, e).arrayBuffer() };
+  }
+  return {
+    size: desc.size,
+    read: async (s, e) => {
+      if (e <= s) return new ArrayBuffer(0);
+      const r = await fetch(desc.url, { headers: { Range: `bytes=${s}-${e - 1}` } });
+      if (!r.ok) throw new Error('Cannot read ' + desc.url + ' (' + r.status + ')');
+      return r.arrayBuffer();
+    },
+  };
+}
+
+async function readAllText(desc) {
+  if (!desc) return '';
+  const src = openSource(desc);
+  return new TextDecoder('windows-1252').decode(await src.read(0, src.size));
+}
+
+/** Reads a file front to back in chunks; a record may span two chunks. */
+class SequentialReader {
+  constructor(src, start) {
+    this.src = src;
+    this.base = start;                  // File position of buf[0].
+    this.buf = new Uint8Array(0);
+    this.view = new DataView(this.buf.buffer);
+    this.off = 0;                       // Current position in buf.
+  }
+  get position() { return this.base + this.off; }
+  /** Make n bytes available at off; false at the end of the file. */
+  async ensure(n) {
+    const avail = this.buf.length - this.off;
+    if (avail >= n) return true;
+    const fileEnd = this.base + this.buf.length;
+    if (fileEnd >= this.src.size) return false;
+    const readEnd = Math.min(this.src.size, fileEnd + Math.max(CHUNK, n - avail));
+    const fresh = new Uint8Array(await this.src.read(fileEnd, readEnd));
+    const merged = new Uint8Array(avail + fresh.length);
+    merged.set(this.buf.subarray(this.off), 0);
+    merged.set(fresh, avail);
+    this.base += this.off;
+    this.buf = merged;
+    this.view = new DataView(merged.buffer);
+    this.off = 0;
+    return merged.length >= n;
+  }
+}
+
+class GrowF64 {
+  constructor(n) { this.a = new Float64Array(Math.max(16, n)); this.n = 0; }
+  push(v) { if (this.n === this.a.length) this.grow(); this.a[this.n++] = v; }
+  grow() { const b = new Float64Array(this.a.length * 2); b.set(this.a); this.a = b; }
+  done() { return this.a.slice(0, this.n); }
+}
+class GrowI32 {
+  constructor(n) { this.a = new Int32Array(Math.max(16, n)); this.n = 0; }
+  push(v) { if (this.n === this.a.length) this.grow(); this.a[this.n++] = v; }
+  grow() { const b = new Int32Array(this.a.length * 2); b.set(this.a); this.a = b; }
+  done() { return this.a.slice(0, this.n); }
+}
+
+const SHAPE_NAMES = {
+  0: 'NULL', 1: 'POINT', 3: 'POLYLINE', 5: 'POLYGON', 8: 'MULTIPOINT', 11: 'POINTZ', 13: 'POLYLINEZ',
+  15: 'POLYGONZ', 18: 'MULTIPOINTZ', 21: 'POINTM', 23: 'POLYLINEM', 25: 'POLYGONM', 28: 'MULTIPOINTM', 31: 'MULTIPATCH',
+};
+const POINT_TYPES = [1, 11, 21];
+const LINE_TYPES = [3, 13, 23, 5, 15, 25];
+
+// ======================================================================================
+// load
+async function load(m) {
+  const t0 = performance.now();
+  const box = m.searchBox || WHOLE_WORLD;
+  const whole = !m.searchBox;
+  layers = [];
+  searchBox = null;
+  const n = m.layers.length;
+  for (let k = 0; k < n; k++) {
+    const lc = m.layers[k];
+    const progress = (p) => self.postMessage({ type: 'progress', percent: Math.floor((100 * k + p) / n) });
+    let layer;
+    try {
+      layer = await loadLayer(lc, box, whole, progress);
+    } catch (err) {
+      throw new Error(`${lc.displayName}:\n${(err && err.message) || err}`);
+    }
+    layers.push(layer);
+  }
+
+  let extent = m.searchBox;
+  if (whole) {
+    extent = layersExtent();
+    if (!extent) throw new Error('No layer has any feature with valid coordinates.');
+  }
+  searchBox = extent;
+  self.postMessage({
+    type: 'loaded',
+    searchBox: extent,
+    elapsedMs: performance.now() - t0,
+    layers: layers.map((L) => ({
+      isLine: L.isLine, shapeType: L.shapeType, recordsRead: L.recordsRead, symbolType: L.symbolType,
+      featureCount: L.isLine ? L.featRec.length : L.rec.length,
+      vertexCount: L.isLine ? L.coords.length / 2 : L.rec.length,
+      utmZone: L.utmZone, hasDbf: !!L.dbf,
+    })),
+  });
+}
+
+async function loadLayer(lc, box, whole, progress) {
+  const src = openSource(lc.files.shp);
+  if (src.size < 100) throw new Error('Unable to open the Shape file:\nThe file is too short to be a Shape file.');
+  const head = new DataView(await src.read(0, 100));
+  if (head.getInt32(0, false) !== 9994) throw new Error('Unable to open the Shape file:\nThis is not a Shape file (wrong file code).');
+  const shapeType = head.getInt32(32, true);
+  const shapeName = SHAPE_NAMES[shapeType] || String(shapeType);
+  const fileXmax = head.getFloat64(52, true), fileYmax = head.getFloat64(60, true);
+
+  const L = {
+    name: lc.name, displayName: lc.displayName, isLine: false, shapeType: shapeName,
+    utmZone: utmZoneFromPrj(await readAllText(lc.files.prj)),
+    recordsRead: 0, symbolType: lc.symbolType, dbf: lc.files.dbf, cpg: lc.files.cpg, dbfHeader: null,
+  };
+  if (POINT_TYPES.includes(shapeType)) L.isLine = false;
+  else if (LINE_TYPES.includes(shapeType)) L.isLine = true;
+  else throw new Error(`Shape type ${shapeName} is not supported (point, line and polygon files only).`);
+
+  // Symbol type: default by shape type; LINE only for line/polygon layers and vice versa.
+  if (!lc.symbolTypeGiven) {
+    L.symbolType = L.isLine ? 'LINE' : 'DOT';
+  } else if (L.isLine && lc.symbolType !== 'LINE') {
+    throw new Error(`${lc.name}_SYMBOL_TYPE must be LINE for a ${shapeName} layer (found ${lc.symbolType}).`);
+  } else if (!L.isLine && lc.symbolType === 'LINE') {
+    throw new Error(`${lc.name}_SYMBOL_TYPE LINE cannot be used for a POINT layer; use DOT, SQUARE, TRIANGLE, DIAMOND or CROSS.`);
+  }
+
+  const reader = new SequentialReader(src, 100);
+  const total = src.size;
+  let nextReport = 0;
+  const report = () => {
+    const p = Math.floor(100 * reader.position / total);
+    if (p >= nextReport) { progress(p); nextReport = p + 2; }
+  };
+
+  if (!L.isLine) {
+    const est = Math.ceil((total - 100) / 28);
+    const xy = new GrowF64(Math.min(est, 4e6) * 2), rec = new GrowI32(Math.min(est, 4e6));
+    let r = 0;
+    while (await reader.ensure(8)) {
+      const v = reader.view, o = reader.off;
+      const len = v.getInt32(o + 4, false) * 2;
+      if (len < 0 || !(await reader.ensure(8 + len))) break;
+      const vv = reader.view, c = reader.off + 8;
+      r++;
+      if (len >= 20 && POINT_TYPES.includes(vv.getInt32(c, true))) {
+        let x = vv.getFloat64(c + 4, true), y = vv.getFloat64(c + 12, true);
+        if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
+        if (x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY) {
+          xy.push(x); xy.push(y); rec.push(r);
+        }
+      }
+      reader.off += 8 + len;
+      report();
+    }
+    L.recordsRead = r;
+    L.xy = xy.done();
+    L.rec = rec.done();
+  } else {
+    const fileIsUtm = fileYmax > 90 && Math.abs(fileXmax) > 180;
+    const nb = whole ? { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity }
+      : (fileIsUtm ? utmBoxAround(box, L.utmZone) : box);
+    const est = Math.ceil((total - 100) / 16);
+    const coords = new GrowF64(Math.min(est * 2, 2e7));
+    const partStart = new GrowI32(1024), featPart = new GrowI32(1024), featRec = new GrowI32(1024);
+    const featBox = new GrowF64(4096);
+    let r = 0;
+    while (await reader.ensure(8)) {
+      const len = reader.view.getInt32(reader.off + 4, false) * 2;
+      if (len < 0 || !(await reader.ensure(8 + len))) break;
+      const v = reader.view, c = reader.off + 8;
+      r++;
+      reader.off += 8 + len;
+      report();
+      if (len < 44 || !LINE_TYPES.includes(v.getInt32(c, true))) continue;
+      const xmin = v.getFloat64(c + 4, true), ymin = v.getFloat64(c + 12, true);
+      const xmax = v.getFloat64(c + 20, true), ymax = v.getFloat64(c + 28, true);
+      const numParts = v.getInt32(c + 36, true), numPoints = v.getInt32(c + 40, true);
+      if (numPoints <= 0 || numParts < 0) continue;
+      if (44 + 4 * numParts + 16 * numPoints > len) continue;           // Damaged record.
+      if (xmin > nb.maxX || xmax < nb.minX || ymin > nb.maxY || ymax < nb.minY) continue;
+
+      const coordMark = coords.n, partMark = partStart.n;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const nParts = numParts <= 0 ? 1 : numParts;
+      const pts = c + 44 + 4 * numParts;
+      for (let p = 0; p < nParts; p++) {
+        const s = numParts <= 0 ? 0 : v.getInt32(c + 44 + 4 * p, true);
+        const e = p < nParts - 1 ? v.getInt32(c + 44 + 4 * (p + 1), true) : numPoints;   // Exclusive.
+        if (s < 0 || e > numPoints || e - s < 1) continue;
+        partStart.push(coords.n / 2);
+        for (let i = s; i < e; i++) {
+          let x = v.getFloat64(pts + 16 * i, true), y = v.getFloat64(pts + 16 * i + 8, true);
+          if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
+          coords.push(x); coords.push(y);
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (partStart.n === partMark || minX > box.maxX || maxX < box.minX || minY > box.maxY || maxY < box.minY) {
+        coords.n = coordMark;           // No usable part, or outside the box: drop the feature.
+        partStart.n = partMark;
+        continue;
+      }
+      featPart.push(partMark);
+      featRec.push(r);
+      featBox.push(minX); featBox.push(minY); featBox.push(maxX); featBox.push(maxY);
+    }
+    partStart.push(coords.n / 2);       // End of the last part.
+    featPart.push(partStart.n - 1);     // End of the last feature.
+    L.recordsRead = r;
+    L.coords = coords.done();
+    L.partStart = partStart.done();
+    L.featPart = featPart.done();
+    L.featRec = featRec.done();
+    L.featBox = featBox.done();
+  }
+  progress(100);
+  return L;
+}
+
+/** A UTM box that encloses a Lat/Lon box (its edges are curved in UTM), plus 1 m. */
+function utmBoxAround(box, zone) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const steps = 20;
+  for (let i = 0; i <= steps; i++) {
+    const fx = box.minX + (box.maxX - box.minX) * i / steps;
+    const fy = box.minY + (box.maxY - box.minY) * i / steps;
+    for (const [lat, lon] of [[box.minY, fx], [box.maxY, fx], [fy, box.minX], [fy, box.maxX]]) {
+      const [x, y] = latLonToUtm(lat, lon, zone);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  return { minX: minX - 1, minY: minY - 1, maxX: maxX + 1, maxY: maxY + 1 };
+}
+
+/** The Lat/Lon box around every feature (whole-file mode); at least 0.001 degree each way. */
+function layersExtent() {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const L of layers) {
+    if (L.isLine) {
+      const b = L.featBox;
+      for (let i = 0; i < b.length; i += 4) {
+        if (b[i] < minX) minX = b[i];
+        if (b[i + 1] < minY) minY = b[i + 1];
+        if (b[i + 2] > maxX) maxX = b[i + 2];
+        if (b[i + 3] > maxY) maxY = b[i + 3];
+      }
+    } else {
+      const xy = L.xy;
+      for (let i = 0; i < xy.length; i += 2) {
+        if (xy[i] < minX) minX = xy[i];
+        if (xy[i] > maxX) maxX = xy[i];
+        if (xy[i + 1] < minY) minY = xy[i + 1];
+        if (xy[i + 1] > maxY) maxY = xy[i + 1];
+      }
+    }
+  }
+  if (minX > maxX) return null;
+  const MIN_SPAN = 0.001;
+  if (maxX - minX < MIN_SPAN) { const c = (minX + maxX) / 2; minX = c - MIN_SPAN / 2; maxX = c + MIN_SPAN / 2; }
+  if (maxY - minY < MIN_SPAN) { const c = (minY + maxY) / 2; minY = c - MIN_SPAN / 2; maxY = c + MIN_SPAN / 2; }
+  return { minX, minY, maxX, maxY };
+}
+
+// ======================================================================================
+// render
+// A view: x = ox + lon * kx,  y = oy - lat * ky  (device pixels), image width x height.
+// m.symbols[k] = {sizePx, color: [r,g,b]} for each layer; m.background = [r,g,b].
+function render(m) {
+  const t0 = performance.now();
+  const canvas = drawMap(m.view, m.symbols, m.background);
+  const bitmap = canvas.transferToImageBitmap();
+  self.postMessage({ type: 'rendered', id: m.id, bitmap, ms: performance.now() - t0 }, [bitmap]);
+}
+
+function drawMap(v, symbols, background) {
+  const canvas = new OffscreenCanvas(v.width, v.height);
+  const ctx = canvas.getContext('2d', { alpha: false });
+  ctx.fillStyle = `rgb(${background[0]},${background[1]},${background[2]})`;
+  ctx.fillRect(0, 0, v.width, v.height);
+
+  // Search box outline (gray, dashed), clipped to just outside the image.
+  if (searchBox) {
+    const pad = 10;
+    const x1 = Math.max(v.ox + searchBox.minX * v.kx, -pad), y1 = Math.max(v.oy - searchBox.maxY * v.ky, -pad);
+    const x2 = Math.min(v.ox + searchBox.maxX * v.kx, v.width + pad), y2 = Math.min(v.oy - searchBox.minY * v.ky, v.height + pad);
+    if (x2 > x1 && y2 > y1) {
+      ctx.strokeStyle = 'rgb(128,128,128)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 1]);
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      ctx.setLineDash([]);
+    }
+  }
+
+  // The highest-numbered layer first, so LAYER1 ends up on top.
+  for (let k = layers.length - 1; k >= 0; k--) {
+    const L = layers[k], s = symbols[k];
+    if (L.isLine) drawLines(ctx, L, v, s.sizePx, s.color);
+    else stampPoints(ctx, L, v, s.sizePx, s.color, L.symbolType);
+  }
+  return canvas;
+}
+
+/**
+ * Lines and polygon outlines.  A feature whose extent is off the image is skipped without
+ * projecting its vertices; a vertex less than 0.5 pixel from the last one kept is dropped; parts
+ * reaching far outside the image are clipped segment by segment (huge coordinates upset canvas).
+ */
+let scratch = new Float64Array(4096);
+function drawLines(ctx, L, v, width, color) {
+  ctx.strokeStyle = `rgb(${color[0]},${color[1]},${color[2]})`;
+  ctx.lineWidth = width;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'butt';
+  const W = v.width, H = v.height, pad = width + 2, M = 1000;
+  const vminX = -M, vminY = -M, vmaxX = W + M, vmaxY = H + M;
+  const { ox, oy, kx, ky } = v;
+  const c = L.coords, ps = L.partStart, fp = L.featPart, fb = L.featBox;
+  const nFeat = L.featRec.length;
+  let segs = 0;
+  ctx.beginPath();
+  for (let f = 0; f < nFeat; f++) {
+    const b = 4 * f;
+    if (ox + fb[b + 2] * kx < -pad || ox + fb[b] * kx > W + pad || oy - fb[b + 1] * ky < -pad || oy - fb[b + 3] * ky > H + pad) continue;
+    for (let p = fp[f]; p < fp[f + 1]; p++) {
+      const s = ps[p], e = ps[p + 1];
+      if (e - s < 2) continue;
+      if (scratch.length < 2 * (e - s)) scratch = new Float64Array(4 * (e - s));
+      let n = 0, inside = true;
+      let pminX = Infinity, pminY = Infinity, pmaxX = -Infinity, pmaxY = -Infinity;
+      for (let i = s; i < e; i++) {
+        const x = ox + c[2 * i] * kx, y = oy - c[2 * i + 1] * ky;
+        if (n > 0 && i < e - 1 && Math.abs(x - scratch[2 * n - 2]) < 0.5 && Math.abs(y - scratch[2 * n - 1]) < 0.5) continue;
+        scratch[2 * n] = x; scratch[2 * n + 1] = y; n++;
+        if (x < pminX) pminX = x;
+        if (x > pmaxX) pmaxX = x;
+        if (y < pminY) pminY = y;
+        if (y > pmaxY) pmaxY = y;
+        if (x < vminX || x > vmaxX || y < vminY || y > vmaxY) inside = false;
+      }
+      if (pmaxX < -pad || pminX > W + pad || pmaxY < -pad || pminY > H + pad) continue;
+      if (inside) {
+        ctx.moveTo(scratch[0], scratch[1]);
+        for (let i = 1; i < n; i++) ctx.lineTo(scratch[2 * i], scratch[2 * i + 1]);
+        segs += n;
+      } else {
+        let penX = NaN, penY = NaN;
+        for (let i = 0; i < n - 1; i++) {
+          const seg = clip(scratch[2 * i], scratch[2 * i + 1], scratch[2 * i + 2], scratch[2 * i + 3], vminX, vminY, vmaxX, vmaxY);
+          if (!seg) continue;
+          if (seg[0] !== penX || seg[1] !== penY) ctx.moveTo(seg[0], seg[1]);
+          ctx.lineTo(seg[2], seg[3]);
+          penX = seg[2]; penY = seg[3];
+          segs++;
+        }
+      }
+      if (segs > 50000) { ctx.stroke(); ctx.beginPath(); segs = 0; }
+    }
+  }
+  ctx.stroke();
+}
+
+/** Liang-Barsky clipping of a segment to a rectangle: [x0, y0, x1, y1] or null. */
+function clip(x0, y0, x1, y1, minX, minY, maxX, maxY) {
+  const dx = x1 - x0, dy = y1 - y0;
+  let t0 = 0, t1 = 1;
+  const pq = [[-dx, x0 - minX], [dx, maxX - x0], [-dy, y0 - minY], [dy, maxY - y0]];
+  for (const [p, q] of pq) {
+    if (p === 0) {
+      if (q < 0) return null;
+    } else {
+      const t = q / p;
+      if (p < 0) {
+        if (t > t1) return null;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return null;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+  return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
+}
+
+/** One point symbol of size pixels centered on (x, y). */
+function drawSymbol(ctx, shape, x, y, size) {
+  const h = size / 2;
+  ctx.beginPath();
+  switch (shape) {
+    case 'SQUARE': ctx.fillRect(x - h, y - h, size, size); return;
+    case 'TRIANGLE': ctx.moveTo(x, y - h); ctx.lineTo(x + h, y + h); ctx.lineTo(x - h, y + h); ctx.closePath(); ctx.fill(); return;
+    case 'DIAMOND': ctx.moveTo(x, y - h); ctx.lineTo(x + h, y); ctx.lineTo(x, y + h); ctx.lineTo(x - h, y); ctx.closePath(); ctx.fill(); return;
+    case 'CROSS':
+      ctx.lineWidth = Math.max(2, size / 5);
+      ctx.moveTo(x - h, y); ctx.lineTo(x + h, y); ctx.moveTo(x, y - h); ctx.lineTo(x, y + h); ctx.stroke(); return;
+    default: ctx.ellipse(x, y, h, h, 0, 0, 2 * Math.PI); ctx.fill();
+  }
+}
+
+/**
+ * Draw a point layer quickly: the symbol is drawn once (anti-aliased) at each of 4 x 4 sub-pixel
+ * offsets; every point then copies the matching image into the pixels with alpha blending.
+ * Points on the same 1/4-pixel position as one already drawn are skipped.
+ */
+function stampPoints(ctx, L, v, dot, color, shape) {
+  const w = v.width, h = v.height;
+  const spriteSize = Math.ceil(dot) + 4, half = spriteSize >> 1, n = spriteSize * spriteSize;
+  const alpha = [];
+  const sc = new OffscreenCanvas(spriteSize, spriteSize);
+  const sctx = sc.getContext('2d', { willReadFrequently: true });
+  sctx.fillStyle = '#000';
+  sctx.strokeStyle = '#000';
+  for (let sy = 0; sy < SUB; sy++) {
+    for (let sx = 0; sx < SUB; sx++) {
+      sctx.clearRect(0, 0, spriteSize, spriteSize);
+      drawSymbol(sctx, shape, half + sx / SUB, half + sy / SUB, dot);
+      const d = sctx.getImageData(0, 0, spriteSize, spriteSize).data;
+      const a = new Uint8Array(n);
+      for (let i = 0; i < n; i++) a[i] = d[4 * i + 3];
+      alpha.push(a);
+    }
+  }
+
+  const img = ctx.getImageData(0, 0, w, h);
+  const px = new Uint32Array(img.data.buffer);      // 0xAABBGGRR (little-endian).
+  const cr = color[0], cg = color[1], cb = color[2];
+  const solid = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+  const kx = v.kx * SUB, ky = v.ky * SUB, ox = v.ox * SUB, oy = v.oy * SUB;
+  const lim = (half + 1) * SUB;
+  const gridW = w * SUB + 2 * lim + 1, gridH = h * SUB + 2 * lim + 1;
+  const done = new Uint8Array(Math.ceil(gridW * gridH / 8));
+  const xy = L.xy, count = xy.length / 2;
+  const maxQx = w * SUB + lim, maxQy = h * SUB + lim;
+
+  for (let i = 0; i < count; i++) {
+    const qx = ox + xy[2 * i] * kx, qy = oy - xy[2 * i + 1] * ky;
+    if (!(qx >= -lim && qy >= -lim && qx < maxQx && qy < maxQy)) continue;
+    const ix = Math.round(qx), iy = Math.round(qy);
+    const cell = (iy + lim) * gridW + (ix + lim);
+    const bit = 1 << (cell & 7), byte = cell >> 3;
+    if (done[byte] & bit) continue;
+    done[byte] |= bit;
+
+    const pxX = Math.floor(ix / SUB), pxY = Math.floor(iy / SUB);
+    const a = alpha[(iy - pxY * SUB) * SUB + (ix - pxX * SUB)];
+    const x0 = pxX - half, y0 = pxY - half;
+    for (let sy = 0; sy < spriteSize; sy++) {
+      const y = y0 + sy;
+      if (y < 0 || y >= h) continue;
+      const row = y * w, srow = sy * spriteSize;
+      for (let sx = 0; sx < spriteSize; sx++) {
+        const al = a[srow + sx];
+        if (al === 0) continue;
+        const x = x0 + sx;
+        if (x < 0 || x >= w) continue;
+        const idx = row + x;
+        if (al === 255) {
+          px[idx] = solid;
+        } else {
+          const d = px[idx], inv = 255 - al;
+          const r = ((cr * al + (d & 0xff) * inv + 127) / 255) | 0;
+          const g = ((cg * al + ((d >>> 8) & 0xff) * inv + 127) / 255) | 0;
+          const b = ((cb * al + ((d >>> 16) & 0xff) * inv + 127) / 255) | 0;
+          px[idx] = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ======================================================================================
+// nearest (ID button)
+// The feature drawn nearest the screen position, over all layers, among features visible in
+// the panel.  The distance is measured to the edge of the symbol or line, so a click on a point
+// drawn on top of a line selects the point; ties go to the lower layer number.
+function nearest(m) {
+  self.postMessage({ type: 'nearestResult', id: m.id, result: findNearest(m.view, m.x, m.y, m.halves) });
+}
+
+function findNearest(v, x, y, halves) {
+  const W = v.width, H = v.height;
+  let best = null;
+  for (let k = 0; k < layers.length; k++) {
+    const L = layers[k], half = halves[k];
+    if (L.isLine) {
+      const c = L.coords, ps = L.partStart, fp = L.featPart, fb = L.featBox;
+      for (let f = 0; f < L.featRec.length; f++) {
+        const b = 4 * f;
+        if (v.ox + fb[b + 2] * v.kx < 0 || v.ox + fb[b] * v.kx > W || v.oy - fb[b + 1] * v.ky < 0 || v.oy - fb[b + 3] * v.ky > H) continue;
+        let bestV = -1, bestVd2 = Infinity, segD = Infinity;
+        for (let p = fp[f]; p < fp[f + 1]; p++) {
+          let prevX = 0, prevY = 0;
+          for (let i = ps[p]; i < ps[p + 1]; i++) {
+            const sx = v.ox + c[2 * i] * v.kx, sy = v.oy - c[2 * i + 1] * v.ky;
+            const d2 = (sx - x) ** 2 + (sy - y) ** 2;
+            if (d2 < bestVd2) { bestVd2 = d2; bestV = i; }
+            if (i > ps[p]) segD = Math.min(segD, pointSegment(x, y, prevX, prevY, sx, sy));
+            prevX = sx; prevY = sy;
+          }
+          if (ps[p + 1] - ps[p] === 1) segD = Math.min(segD, Math.sqrt(bestVd2));
+        }
+        const d = Math.max(0, segD - half);
+        if (!best || d < best.distance) {
+          best = { layerIndex: k, featureIndex: f, record: L.featRec[f], lon: c[2 * bestV], lat: c[2 * bestV + 1], distance: d };
+        }
+      }
+    } else {
+      const xy = L.xy;
+      for (let i = 0; i < L.rec.length; i++) {
+        const sx = v.ox + xy[2 * i] * v.kx, sy = v.oy - xy[2 * i + 1] * v.ky;
+        if (sx < 0 || sy < 0 || sx > W || sy > H) continue;
+        const d = Math.max(0, Math.sqrt((sx - x) ** 2 + (sy - y) ** 2) - half);
+        if (!best || d < best.distance) {
+          best = { layerIndex: k, record: L.rec[i], lon: xy[2 * i], lat: xy[2 * i + 1], distance: d };
+        }
+      }
+    }
+  }
+  if (best && best.featureIndex !== undefined) {
+    // The whole feature, for the highlight: an array of parts, each [lon, lat, lon, lat, ...].
+    const L = layers[best.layerIndex];
+    best.parts = [];
+    for (let p = L.featPart[best.featureIndex]; p < L.featPart[best.featureIndex + 1]; p++) {
+      best.parts.push(L.coords.slice(2 * L.partStart[p], 2 * L.partStart[p + 1]));
+    }
+  }
+  return best;
+}
+
+function pointSegment(x, y, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+  return Math.hypot(ax + t * dx - x, ay + t * dy - y);
+}
+
+// ======================================================================================
+// record (ID button): one DBF record as [{name, value}].
+async function record(m) {
+  const L = layers[m.layerIndex];
+  if (!L.dbf) throw new Error(`The .DBF file of ${L.displayName} was not found beside the Shape file.`);
+  const src = openSource(L.dbf);
+  if (!L.dbfHeader) L.dbfHeader = await readDbfHeader(src, L.cpg);
+  const hd = L.dbfHeader;
+  if (m.record < 1 || m.record > hd.numRecords) {
+    throw new Error(`Record ${m.record} is not in the .DBF file (it has ${hd.numRecords} records).`);
+  }
+  const start = hd.headerLength + (m.record - 1) * hd.recordLength;
+  const bytes = new Uint8Array(await src.read(start, start + hd.recordLength));
+  const fields = hd.fields.map((f) => ({
+    name: f.name,
+    value: hd.decoder.decode(bytes.subarray(f.offset, f.offset + f.length)).replace(/\0/g, '').trim(),
+  }));
+  self.postMessage({ type: 'recordResult', id: m.id, fields, deleted: bytes[0] === 0x2a, numRecords: hd.numRecords });
+}
+
+async function readDbfHeader(src, cpgDesc) {
+  const first = new DataView(await src.read(0, 32));
+  const numRecords = first.getUint32(4, true);
+  const headerLength = first.getUint16(8, true);
+  const recordLength = first.getUint16(10, true);
+  const ldid = first.getUint8(29);
+  const raw = new Uint8Array(await src.read(32, headerLength));
+  const ascii = new TextDecoder('windows-1252');
+  const fields = [];
+  let offset = 1;                                       // Byte 0 of a record is the deleted flag.
+  for (let p = 0; p + 32 <= raw.length && raw[p] !== 0x0d; p += 32) {
+    let end = p;
+    while (end < p + 11 && raw[end] !== 0) end++;
+    const length = raw[p + 16];
+    fields.push({ name: ascii.decode(raw.subarray(p, end)).trim(), type: String.fromCharCode(raw[p + 11]), length, offset });
+    offset += length;
+  }
+  // Text encoding: the .CPG file if there is one, else the DBF language driver, else Windows-1252.
+  let enc = 'windows-1252';
+  const cpg = (await readAllText(cpgDesc)).trim().toUpperCase();
+  if (/UTF-?8/.test(cpg) || ldid === 0x00 && cpg === 'UTF8') enc = 'utf-8';
+  else if (/^(\d{3,5})$/.test(cpg)) enc = 'windows-' + cpg;
+  else if (cpg.length > 0) enc = cpg.toLowerCase();
+  let decoder;
+  try { decoder = new TextDecoder(enc); } catch { decoder = new TextDecoder('windows-1252'); }
+  return { numRecords, headerLength, recordLength, fields, decoder };
+}
+
+// ======================================================================================
+// renderTest (test mode): draw a width x height map at several zoom levels and report only
+// timings and the number of pixels that differ from the background.
+function renderTest(m) {
+  const out = [];
+  for (const t of m.views) {
+    let best = Infinity, canvas = null;
+    for (let rep = 0; rep < 3; rep++) {
+      const t0 = performance.now();
+      canvas = drawMap(t.view, m.symbols, m.background);
+      best = Math.min(best, performance.now() - t0);
+    }
+    const ctx = canvas.getContext('2d');
+    const px = new Uint32Array(ctx.getImageData(0, 0, t.view.width, t.view.height).data.buffer);
+    const bg = (0xff000000 | (m.background[2] << 16) | (m.background[1] << 8) | m.background[0]) >>> 0;
+    let drawn = 0;
+    for (let i = 0; i < px.length; i++) if (px[i] !== bg) drawn++;
+    out.push({ zoom: t.zoom, renderMs: Math.round(best), drawnPixels: drawn });
+  }
+  self.postMessage({ type: 'renderTestResult', id: m.id, results: out });
+}
+
+// idTest (test mode): for features spread evenly through each layer, run the ID search at the
+// feature (points: the point; lines: a vertex from the middle of a part) on a 200 x 200 view of
+// about 0.5 m per pixel, and read its DBF record.  Reports only counts and timings.
+async function idTest(m) {
+  const out = [];
+  for (let k = 0; k < layers.length; k++) {
+    const L = layers[k];
+    const count = L.isLine ? L.featRec.length : L.rec.length;
+    const n = Math.min(m.samples, count);
+    let matched = 0, sameSpot = 0, mismatched = 0, noFields = 0, recordErrors = 0;
+    let fieldCount = -1;
+    const t0 = performance.now();
+    for (let s = 0; s < n; s++) {
+      const idx = Math.floor(s * (count - 1) / Math.max(n - 1, 1));
+      let lon, lat, expected;
+      if (L.isLine) {
+        const p0 = L.featPart[idx], parts = L.featPart[idx + 1] - p0;
+        const p = p0 + (s % parts);
+        // The middle of the part's middle segment (a vertex may be shared with a connecting line).
+        const ps = L.partStart[p], pn = L.partStart[p + 1] - ps;
+        const a = ps + Math.max(0, (pn >> 1) - (pn > 1 ? 1 : 0)), b = Math.min(a + 1, ps + pn - 1);
+        lon = (L.coords[2 * a] + L.coords[2 * b]) / 2; lat = (L.coords[2 * a + 1] + L.coords[2 * b + 1]) / 2;
+        expected = L.featRec[idx];
+      } else {
+        lon = L.xy[2 * idx]; lat = L.xy[2 * idx + 1];
+        expected = L.rec[idx];
+      }
+      const ky = 111320 / 0.5, kx = ky * Math.cos(lat * Math.PI / 180);
+      const view = { kx, ky, ox: 100 - lon * kx, oy: 100 + lat * ky, width: 200, height: 200 };
+      const halves = m.halves;
+      const best = findNearest(view, 100, 100, halves);
+      if (best && best.layerIndex === k && best.record === expected) matched++;
+      else if (best && best.distance === 0) sameSpot++;      // Another feature drawn on the same spot.
+      else mismatched++;
+      try {
+        if (!L.dbfHeader) L.dbfHeader = await readDbfHeader(openSource(L.dbf), L.cpg);
+        const hd = L.dbfHeader;
+        if (expected < 1 || expected > hd.numRecords) { recordErrors++; continue; }
+        fieldCount = hd.fields.length;
+        const start = hd.headerLength + (expected - 1) * hd.recordLength;
+        const bytes = new Uint8Array(await openSource(L.dbf).read(start, start + hd.recordLength));
+        if (bytes.length !== hd.recordLength || hd.fields.length === 0) noFields++;
+      } catch {
+        recordErrors++;
+      }
+    }
+    out.push({
+      layer: L.name, type: L.isLine ? 'LINE' : 'POINT', features: count, samples: n, matched, sameSpot, mismatched,
+      recordsWithNoFields: noFields, recordErrors, dbfFields: fieldCount,
+      dbfRecords: L.dbfHeader ? L.dbfHeader.numRecords : -1, recordsRead: L.recordsRead,
+      avgMs: +((performance.now() - t0) / Math.max(n, 1)).toFixed(1),
+    });
+  }
+  self.postMessage({ type: 'idTestResult', id: m.id, results: out });
+}

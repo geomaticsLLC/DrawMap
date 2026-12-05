@@ -1,0 +1,226 @@
+// config.js - reads DrawMap_LinesAndPoints.cfg, with the same keys and rules as the desktop
+// DrawMap (one KEY=value per line; a line starting with ;, # or ' is a comment).
+//
+//   NUM_LAYERS_TO_DISPLAY  Number of layers to draw (NUM_LAYERS is accepted too).
+//   LAYERn                 Shape file of layer n (.SHP; its .SHX, .DBF and .PRJ beside it).
+//                          In the web app only the file name counts: the file is looked for in
+//                          the opened folder and its subfolders.
+//   LAYERn_SYMBOL_TYPE     Points: DOT, SQUARE, TRIANGLE, DIAMOND or CROSS (default DOT).
+//                          Lines and polygons: LINE (the default).
+//   LAYERn_SYMBOL_SIZE_MM  Symbol size, or line width for LINE, in millimeters (default 1).
+//   LAYERn_SYMBOL_COLOR    Color name (RED, DarkGreen, PALE YELLOW ...), #RRGGBB, or R,G,B.
+//                          LAYERn_SYNBOL_COLOR is accepted too.  Default RED.
+//   MAP_BACKGROUND_COLOR   Map background color, written the same way.  Default WHITE.
+//   LOWER_LEFT_LAT_LON     One corner of the extract box: Lat,Lon in decimal degrees.
+//   UPPER_RIGHT_LAT_LON    The opposite corner.  If both are left out, the whole Shape files
+//                          are drawn.
+//   WORKING_FOLDER, LAYERn_CREATE_SIDX   Accepted but not used by the web app.
+
+export const CONFIG_FILE_NAME = 'DrawMap_LinesAndPoints.cfg';
+const MAX_LAYERS = 50;
+export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'LINE'];
+
+const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
+  'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR'];
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR)?$/i;
+
+/**
+ * Parse the configuration text.  Returns
+ *   { errors: [], layers: [{number, name, shapePath, symbolType, symbolTypeGiven, symbolSizeMm, color}],
+ *     useWholeFiles, searchBox: {minX, minY, maxX, maxY} | null, background: [r,g,b] }
+ * (X = Lon, Y = Lat).  All problems are collected so the file can be fixed in one pass.
+ */
+export function parseConfig(text) {
+  const lines = text.split(/\r\n|\r|\n/);
+  const errors = [];
+  const values = new Map();          // First value of each key (upper case).
+
+  // Check every line: unknown keys, missing '=', two settings on a line, conflicting duplicates.
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    if (t.length === 0 || t[0] === ';' || t[0] === '#' || t[0] === "'") return;
+    const where = `Line ${i + 1}: `;
+    const eq = t.indexOf('=');
+    const key = (eq > 0 ? t.substring(0, eq) : t).trim();
+    const val = eq > 0 ? t.substring(eq + 1).trim() : '';
+    const ukey = key.toUpperCase();
+    if (!FIXED_KEYS.includes(ukey) && !LAYER_KEY.test(key)) {
+      errors.push(`${where}unknown setting "${key}".`);
+    } else if (eq < 0) {
+      errors.push(`${where}"${key}" has no "=".`);
+    } else if (val.includes('=')) {
+      errors.push(`${where}more than one "=" (put each setting on its own line).`);
+    } else if (values.has(ukey) && values.get(ukey).toUpperCase() !== val.toUpperCase()) {
+      errors.push(`${where}${key} is given twice with different values ("${values.get(ukey)}" and "${val}").`);
+    } else if (!values.has(ukey)) {
+      values.set(ukey, val);
+    }
+  });
+  const value = (k) => values.get(k.toUpperCase()) || '';
+
+  const cfg = { errors, layers: [], useWholeFiles: false, searchBox: null, background: [255, 255, 255] };
+
+  // LOWER_LEFT_LAT_LON / UPPER_RIGHT_LAT_LON: both, or neither (= the whole Shape files).
+  const givenLL = value('LOWER_LEFT_LAT_LON').length > 0;
+  const givenUR = value('UPPER_RIGHT_LAT_LON').length > 0;
+  cfg.useWholeFiles = !givenLL && !givenUR;
+  if (!cfg.useWholeFiles) {
+    if (!givenLL || !givenUR) {
+      errors.push(`${givenLL ? 'UPPER_RIGHT_LAT_LON' : 'LOWER_LEFT_LAT_LON'} is missing (give both corners, or neither to draw the whole Shape files).`);
+    } else {
+      const a = readLatLon('LOWER_LEFT_LAT_LON', value, errors);
+      const b = readLatLon('UPPER_RIGHT_LAT_LON', value, errors);
+      if (a && b) {
+        cfg.searchBox = {
+          minX: Math.min(a.lon, b.lon), minY: Math.min(a.lat, b.lat),
+          maxX: Math.max(a.lon, b.lon), maxY: Math.max(a.lat, b.lat),
+        };
+        if (cfg.searchBox.maxX <= cfg.searchBox.minX || cfg.searchBox.maxY <= cfg.searchBox.minY) {
+          errors.push('LOWER_LEFT_LAT_LON and UPPER_RIGHT_LAT_LON give a box with zero width or height.');
+        }
+      }
+    }
+  }
+
+  // MAP_BACKGROUND_COLOR (default white)
+  const bg = value('MAP_BACKGROUND_COLOR');
+  if (bg.length > 0) {
+    const c = parseColor(bg);
+    if (c) cfg.background = c;
+    else errors.push(`MAP_BACKGROUND_COLOR must be a color name, #RRGGBB, or R,G,B (found "${bg}").`);
+  }
+
+  // NUM_LAYERS_TO_DISPLAY (or NUM_LAYERS)
+  let countText = value('NUM_LAYERS_TO_DISPLAY');
+  if (countText.length === 0) countText = value('NUM_LAYERS');
+  let count = 0;
+  if (countText.length === 0) {
+    errors.push('NUM_LAYERS_TO_DISPLAY is missing.');
+  } else if (!/^[+-]?\d+$/.test(countText) || +countText < 1 || +countText > MAX_LAYERS) {
+    errors.push(`NUM_LAYERS_TO_DISPLAY must be a whole number from 1 to ${MAX_LAYERS} (found "${countText}").`);
+  } else {
+    count = +countText;
+  }
+
+  for (let n = 1; n <= count; n++) cfg.layers.push(readLayer(n, value, errors));
+  return cfg;
+}
+
+function readLayer(n, value, errors) {
+  const key = `LAYER${n}`;
+  const layer = {
+    number: n, name: key, shapePath: value(key), symbolType: 'DOT', symbolTypeGiven: false,
+    symbolSizeMm: 1.0, color: [255, 0, 0],
+  };
+  if (layer.shapePath.length === 0) {
+    errors.push(`${key} is missing.`);
+  } else if (!/\.shp$/i.test(layer.shapePath)) {
+    errors.push(`${key} must be a .SHP file: ${layer.shapePath}`);
+  }
+
+  const t = value(`${key}_SYMBOL_TYPE`);
+  if (t.length > 0) {
+    if (SYMBOLS.includes(t.toUpperCase())) {
+      layer.symbolType = t.toUpperCase();
+      layer.symbolTypeGiven = true;
+    } else {
+      errors.push(`${key}_SYMBOL_TYPE must be DOT, SQUARE, TRIANGLE, DIAMOND, CROSS or LINE (found "${t}").`);
+    }
+  }
+
+  const s = value(`${key}_SYMBOL_SIZE_MM`);
+  if (s.length > 0) {
+    const mm = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) ? parseFloat(s) : NaN;
+    if (!(mm > 0 && mm <= 50)) {
+      errors.push(`${key}_SYMBOL_SIZE_MM must be a number of millimeters from 0 to 50 (found "${s}").`);
+    } else {
+      layer.symbolSizeMm = mm;
+    }
+  }
+
+  let c = value(`${key}_SYMBOL_COLOR`);
+  if (c.length === 0) c = value(`${key}_SYNBOL_COLOR`);
+  if (c.length > 0) {
+    const rgb = parseColor(c);
+    if (rgb) layer.color = rgb;
+    else errors.push(`${key}_SYMBOL_COLOR must be a color name, #RRGGBB, or R,G,B (found "${c}").`);
+  }
+  return layer;
+}
+
+function readLatLon(key, value, errors) {
+  const v = value(key);
+  const parts = v.split(/[,; \t]+/).filter((p) => p.length > 0);
+  const num = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+  if (parts.length !== 2 || !num.test(parts[0]) || !num.test(parts[1])) {
+    errors.push(`${key} must be two numbers: Lat,Lon (found "${v}").`);
+    return null;
+  }
+  const lat = parseFloat(parts[0]), lon = parseFloat(parts[1]);
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    errors.push(`${key} is out of range: Lat must be -90..90 and Lon -180..180 (found "${v}").`);
+    return null;
+  }
+  return { lat, lon };
+}
+
+// The named colors of .NET (System.Drawing.KnownColor, without the system colors), which are the
+// CSS/X11 names; "PaleYellow" is added as in the desktop DrawMap.
+const NAMED = {
+  aliceblue: 'f0f8ff', antiquewhite: 'faebd7', aqua: '00ffff', aquamarine: '7fffd4', azure: 'f0ffff',
+  beige: 'f5f5dc', bisque: 'ffe4c4', black: '000000', blanchedalmond: 'ffebcd', blue: '0000ff',
+  blueviolet: '8a2be2', brown: 'a52a2a', burlywood: 'deb887', cadetblue: '5f9ea0', chartreuse: '7fff00',
+  chocolate: 'd2691e', coral: 'ff7f50', cornflowerblue: '6495ed', cornsilk: 'fff8dc', crimson: 'dc143c',
+  cyan: '00ffff', darkblue: '00008b', darkcyan: '008b8b', darkgoldenrod: 'b8860b', darkgray: 'a9a9a9',
+  darkgreen: '006400', darkkhaki: 'bdb76b', darkmagenta: '8b008b', darkolivegreen: '556b2f',
+  darkorange: 'ff8c00', darkorchid: '9932cc', darkred: '8b0000', darksalmon: 'e9967a',
+  darkseagreen: '8fbc8f', darkslateblue: '483d8b', darkslategray: '2f4f4f', darkturquoise: '00ced1',
+  darkviolet: '9400d3', deeppink: 'ff1493', deepskyblue: '00bfff', dimgray: '696969', dodgerblue: '1e90ff',
+  firebrick: 'b22222', floralwhite: 'fffaf0', forestgreen: '228b22', fuchsia: 'ff00ff', gainsboro: 'dcdcdc',
+  ghostwhite: 'f8f8ff', gold: 'ffd700', goldenrod: 'daa520', gray: '808080', green: '008000',
+  greenyellow: 'adff2f', honeydew: 'f0fff0', hotpink: 'ff69b4', indianred: 'cd5c5c', indigo: '4b0082',
+  ivory: 'fffff0', khaki: 'f0e68c', lavender: 'e6e6fa', lavenderblush: 'fff0f5', lawngreen: '7cfc00',
+  lemonchiffon: 'fffacd', lightblue: 'add8e6', lightcoral: 'f08080', lightcyan: 'e0ffff',
+  lightgoldenrodyellow: 'fafad2', lightgray: 'd3d3d3', lightgreen: '90ee90', lightpink: 'ffb6c1',
+  lightsalmon: 'ffa07a', lightseagreen: '20b2aa', lightskyblue: '87cefa', lightslategray: '778899',
+  lightsteelblue: 'b0c4de', lightyellow: 'ffffe0', lime: '00ff00', limegreen: '32cd32', linen: 'faf0e6',
+  magenta: 'ff00ff', maroon: '800000', mediumaquamarine: '66cdaa', mediumblue: '0000cd',
+  mediumorchid: 'ba55d3', mediumpurple: '9370db', mediumseagreen: '3cb371', mediumslateblue: '7b68ee',
+  mediumspringgreen: '00fa9a', mediumturquoise: '48d1cc', mediumvioletred: 'c71585', midnightblue: '191970',
+  mintcream: 'f5fffa', mistyrose: 'ffe4e1', moccasin: 'ffe4b5', navajowhite: 'ffdead', navy: '000080',
+  oldlace: 'fdf5e6', olive: '808000', olivedrab: '6b8e23', orange: 'ffa500', orangered: 'ff4500',
+  orchid: 'da70d6', palegoldenrod: 'eee8aa', palegreen: '98fb98', paleturquoise: 'afeeee',
+  palevioletred: 'db7093', papayawhip: 'ffefd5', peachpuff: 'ffdab9', peru: 'cd853f', pink: 'ffc0cb',
+  plum: 'dda0dd', powderblue: 'b0e0e6', purple: '800080', rebeccapurple: '663399', red: 'ff0000',
+  rosybrown: 'bc8f8f', royalblue: '4169e1', saddlebrown: '8b4513', salmon: 'fa8072', sandybrown: 'f4a460',
+  seagreen: '2e8b57', seashell: 'fff5ee', sienna: 'a0522d', silver: 'c0c0c0', skyblue: '87ceeb',
+  slateblue: '6a5acd', slategray: '708090', snow: 'fffafa', springgreen: '00ff7f', steelblue: '4682b4',
+  tan: 'd2b48c', teal: '008080', thistle: 'd8bfd8', tomato: 'ff6347', turquoise: '40e0d0', violet: 'ee82ee',
+  wheat: 'f5deb3', white: 'ffffff', whitesmoke: 'f5f5f5', yellow: 'ffff00', yellowgreen: '9acd32',
+  paleyellow: 'ffffcc',
+};
+
+/** Color name (spaces and underscores ignored), #RRGGBB or R,G,B  ->  [r, g, b], or null. */
+export function parseColor(text) {
+  const t = text.trim();
+  if (t.startsWith('#')) {
+    return /^#[0-9a-f]{6}$/i.test(t) ? hex(t.substring(1)) : null;
+  }
+  const parts = t.split(',');
+  if (parts.length === 3) {
+    const v = parts.map((p) => p.trim());
+    if (!v.every((p) => /^\d{1,3}$/.test(p))) return null;
+    const n = v.map(Number);
+    return n.every((x) => x <= 255) ? n : null;
+  }
+  const h = NAMED[t.replace(/[ _]/g, '').toLowerCase()];
+  return h ? hex(h) : null;
+}
+
+function hex(h) {
+  return [parseInt(h.substring(0, 2), 16), parseInt(h.substring(2, 4), 16), parseInt(h.substring(4, 6), 16)];
+}
+
+export function cssColor(rgb, alpha = 1) {
+  return alpha === 1 ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`;
+}

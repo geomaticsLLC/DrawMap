@@ -1,0 +1,15 @@
+# Never commit map data or configuration (they stay on your computer).
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.sbn
+*.sbx
+*.qix
+*.sidx
+*.sidx_dump
+*.csv
+*.cfg
+*.zip
+*.jpg

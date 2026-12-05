@@ -1,0 +1,66 @@
+# DrawMap Web
+
+DrawMap in a web browser. It draws the ESRI Shape file layers named in
+`DrawMap_LinesAndPoints.cfg`: points, lines and polygon outlines, in Lat/Lon or UTM. It has
+the same tools as the Windows DrawMap:
+
+- Full Extent, Zoom In, Zoom Out, Zoom Window
+- the pan buttons, mouse-wheel zoom and dragging
+- ID, which shows a feature's DBF record
+- Measure Dist
+- a scale bar and a north arrow
+
+## Privacy
+
+The page is plain HTML and JavaScript and has no server. When you open a folder, your browser
+reads the files on your own computer. Nothing is uploaded. The repository holds only the
+program; `.gitignore` blocks Shape, DBF, CSV and .cfg files so they cannot be committed by
+mistake.
+
+## Using it
+
+1. Put `DrawMap_LinesAndPoints.cfg` in the folder that holds your Shape files, or in a folder
+   above them.
+2. Open the page and click **Open Folder…**, then choose that folder. The browser asks you to
+   let the site view the files.
+3. Edge and Chrome remember the folder. On the next visit the map opens straight away, or
+   after one click on **Open "folder" again**. If Chrome offers **Allow on every visit**,
+   choose it so it doesn't ask again.
+
+Firefox and Safari work too, but they can't remember the folder, so you choose it each time.
+
+### Differences from the Windows DrawMap
+
+| Setting or feature | Web version |
+|---|---|
+| `LAYERn=` paths | Only the file name is used. The file is looked for in the opened folder and up to 3 levels of subfolders. |
+| `WORKING_FOLDER` and `LAYERn_CREATE_SIDX` | Accepted, but ignored. |
+| `.sidx` spatial index files | Not needed. ID finds the record number directly and reads only that record from the .DBF file. |
+
+All the other settings work the same way: symbol type, size and color,
+`MAP_BACKGROUND_COLOR`, and `LOWER_LEFT_LAT_LON` / `UPPER_RIGHT_LAT_LON` (leave both out to
+draw the whole files).
+
+## Publishing on GitHub Pages
+
+1. On github.com, create a new **public** repository, for example `drawmap`. Pages is free
+   for public repositories.
+2. Upload this folder's contents with **Add file → Upload files**, or push them with git. The
+   files must be at the top of the repository: `index.html`, `css/`, `js/`, `tools/`,
+   `.nojekyll`.
+3. Go to **Settings → Pages**. Under *Build and deployment*, choose **Deploy from a branch**,
+   then branch **main**, folder **/ (root)**, and click **Save**.
+4. After a minute or two the page is at `https://<your-account>.github.io/drawmap/`.
+   Bookmark it, or make a desktop shortcut to it.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `index.html`, `css/app.css` | The page. |
+| `js/app.js` | Toolbar, map view, mouse and keyboard, ID, Measure, Zoom Window, scale bar, north arrow. |
+| `js/worker.js` | Reads the Shape files, draws the map image, finds features for ID, and reads DBF records. Runs in a Web Worker so the page stays responsive. |
+| `js/config.js` | Reads `DrawMap_LinesAndPoints.cfg`, with the same keys and checks as the Windows program. |
+| `js/geo.js` | UTM to Lat/Lon and geodetic distance. These give the same results as DataService2. |
+| `js/sources.js` | Folder access, and remembering the folder between visits. |
+| `js/testhooks.js`, `tools/devserver.ps1` | Testing on this computer only (`http://localhost:8765/?testdata`). |
