@@ -38,7 +38,7 @@
 
     <div id="startPanel">
       <h1>DrawMap</h1>
-      <p>Draws the Shape file layers named in <b>DrawMap_LinesAndPoints.cfg</b>.</p>
+      <p>Draws the Shape file layers named in <b>DrawMap_LinesAndPoints.cfg</b> (or the same file renamed <b>DrawMap_LinesAndPoints.txt</b>).</p>
       <p>Open the folder that holds that file and the Shape files (.shp, .shx, .dbf, .prj).
          The Shape files may also be in its subfolders.</p>
       <p id="reopenRow" hidden><button id="btnReopen" class="big"></button></p>
@@ -77,7 +77,7 @@
   <dialog id="cfgDlg">
     <form method="dialog">
       <h2>Choose the configuration file</h2>
-      <p>This folder has no DrawMap_LinesAndPoints.cfg, but has these .cfg files:</p>
+      <p>This folder has no DrawMap_LinesAndPoints.cfg or .txt, but has these configuration files:</p>
       <select id="cfgSelect" size="6"></select>
       <div class="buttons"><button value="cancel">Cancel</button><button value="ok" id="cfgOk">Open</button></div>
     </form>

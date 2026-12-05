@@ -20,7 +20,9 @@ mistake.
 ## Using it
 
 1. Put `DrawMap_LinesAndPoints.cfg` in the folder that holds your Shape files, or in a folder
-   above them.
+   above them. Some browsers don't show .cfg files to web pages. If the page says it can't find
+   the file, rename it `DrawMap_LinesAndPoints.txt` (a .txt file whose name starts with
+   `DrawMap` is accepted).
 2. Open the page and click **Open Folder…**, then choose that folder. The browser asks you to
    let the site view the files.
 3. Edge and Chrome remember the folder. On the next visit the map opens straight away, or

@@ -95,8 +95,12 @@ async function openFolder(folder) {
     showMessage('DrawMap', 'The folder cannot be read: ' + err.message);
     return;
   }
-  const cfgs = entries.filter((e) => e.kind === 'file' && /\.cfg$/i.test(e.name)).map((e) => e.name);
-  let name = cfgs.find((n) => n.toLowerCase() === CONFIG_FILE_NAME.toLowerCase());
+  // The configuration file: any .cfg file, or a .txt file whose name starts with "DrawMap" (some
+  // browsers do not show .cfg files to web pages).  DrawMap_LinesAndPoints.cfg/.txt come first.
+  const cfgs = entries.filter((e) => e.kind === 'file' && (/\.cfg$/i.test(e.name) || /^drawmap.*\.txt$/i.test(e.name)))
+    .map((e) => e.name);
+  const stem = CONFIG_FILE_NAME.replace(/\.cfg$/i, '').toLowerCase();
+  let name = cfgs.find((n) => n.toLowerCase() === stem + '.cfg') || cfgs.find((n) => n.toLowerCase() === stem + '.txt');
   if (!name && cfgs.length === 1) name = cfgs[0];
   if (!name && cfgs.length > 1) name = await chooseConfig(cfgs);
   if (!name) {
@@ -113,7 +117,8 @@ async function openFolder(folder) {
       const typeList = [...types].sort((a, b) => a[0].localeCompare(b[0])).map(([e, n]) => `${e} ${n}`).join(', ');
       showMessage('DrawMap - configuration',
         `${CONFIG_FILE_NAME} was not found in the folder "${folder.name}".\n\n` +
-        'Put the configuration file in the folder that holds the Shape files (or in a folder above them) and open that folder.\n\n' +
+        'Put the configuration file in the folder that holds the Shape files (or in a folder above them) and open that folder.  ' +
+        'If it is there, rename it DrawMap_LinesAndPoints.txt: some browsers do not show .cfg files to web pages.\n\n' +
         `The browser listed ${files.length} files and ${entries.length - files.length} folders there` +
         (typeList ? ` (file types: ${typeList})` : '') + `; read with: ${folder.mode || 'unknown'}; ` +
         `browser: ${navigator.userAgent.match(/(Edg|Chrome|Firefox|Safari)\/[\d.]+/)?.[0] || 'unknown'}.`);
