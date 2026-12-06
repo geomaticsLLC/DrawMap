@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=22';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=22';
-import { geodeticDistance } from './geo.js?v=22';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=23';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=23';
+import { geodeticDistance } from './geo.js?v=23';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -41,7 +41,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=22', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=23', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -1003,12 +1003,16 @@ function zoomWindowClick(button, p) {
 }
 
 // ---- ID ----
+const ID_PREFER_POINT_FEET = 10;   // A point (intersection) this close to the street found is shown instead.
+
 async function identify(p) {
   // ID mode stays on, so the user can identify one feature after another.
   computeTransform(W, H);
   const v = currentView(0, { x: 0, y: 0 });
   const halves = cfg.layers.map((_, k) => dotPixels(k) / 2);
-  const sel = (await request('nearest', { view: v, x: p.x, y: p.y, halves })).result;
+  const mpp = metersPerPixel();
+  const preferPx = mpp > 0 ? ID_PREFER_POINT_FEET * 0.3048 / mpp : 0;
+  const sel = (await request('nearest', { view: v, x: p.x, y: p.y, halves, preferPx })).result;
   if (!sel) {
     showMessage('ID', 'There is no map feature in the map area.');
     return;
@@ -1237,7 +1241,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=22');
+    const m = await import('./testhooks.js?v=23');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }

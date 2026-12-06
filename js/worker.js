@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=22';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=23';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -542,10 +542,10 @@ function stampPoints(ctx, L, v, dot, color, shape) {
 // the panel.  The distance is measured to the edge of the symbol or line, so a click on a point
 // drawn on top of a line selects the point; ties go to the lower layer number.
 function nearest(m) {
-  self.postMessage({ type: 'nearestResult', id: m.id, result: findNearest(m.view, m.x, m.y, m.halves) });
+  self.postMessage({ type: 'nearestResult', id: m.id, result: findNearest(m.view, m.x, m.y, m.halves, m.preferPx || 0) });
 }
 
-function findNearest(v, x, y, halves) {
+function findNearest(v, x, y, halves, preferPx) {
   const W = v.width, H = v.height;
   let best = null;
   for (let k = 0; k < layers.length; k++) {
@@ -556,20 +556,28 @@ function findNearest(v, x, y, halves) {
         const b = 4 * f;
         if (v.ox + fb[b + 2] * v.kx < 0 || v.ox + fb[b] * v.kx > W || v.oy - fb[b + 1] * v.ky < 0 || v.oy - fb[b + 3] * v.ky > H) continue;
         let bestV = -1, bestVd2 = Infinity, segD = Infinity;
+        let spotX = 0, spotY = 0;                     // The place on the line nearest the click.
         for (let p = fp[f]; p < fp[f + 1]; p++) {
           let prevX = 0, prevY = 0;
           for (let i = ps[p]; i < ps[p + 1]; i++) {
             const sx = v.ox + c[2 * i] * v.kx, sy = v.oy - c[2 * i + 1] * v.ky;
             const d2 = (sx - x) ** 2 + (sy - y) ** 2;
             if (d2 < bestVd2) { bestVd2 = d2; bestV = i; }
-            if (i > ps[p]) segD = Math.min(segD, pointSegment(x, y, prevX, prevY, sx, sy));
+            if (i > ps[p]) {
+              const [nx, ny] = nearestOnSegment(x, y, prevX, prevY, sx, sy);
+              const sd = Math.hypot(nx - x, ny - y);
+              if (sd < segD) { segD = sd; spotX = nx; spotY = ny; }
+            }
             prevX = sx; prevY = sy;
           }
-          if (ps[p + 1] - ps[p] === 1) segD = Math.min(segD, Math.sqrt(bestVd2));
+          if (ps[p + 1] - ps[p] === 1 && Math.sqrt(bestVd2) < segD) {
+            segD = Math.sqrt(bestVd2);
+            spotX = v.ox + c[2 * bestV] * v.kx; spotY = v.oy - c[2 * bestV + 1] * v.ky;
+          }
         }
         const d = Math.max(0, segD - half);
         if (!best || d < best.distance) {
-          best = { layerIndex: k, featureIndex: f, record: L.featRec[f], lon: c[2 * bestV], lat: c[2 * bestV + 1], distance: d };
+          best = { layerIndex: k, featureIndex: f, record: L.featRec[f], lon: c[2 * bestV], lat: c[2 * bestV + 1], distance: d, spotX, spotY };
         }
       }
     } else {
@@ -584,6 +592,12 @@ function findNearest(v, x, y, halves) {
       }
     }
   }
+  if (best && best.featureIndex !== undefined && preferPx > 0) {
+    // A point feature (e.g. a road intersection) within preferPx of the place on the street
+    // nearest the click is shown instead of the street.
+    const pt = pointNearSpot(v, best.spotX, best.spotY, preferPx);
+    if (pt) return pt;
+  }
   if (best && best.featureIndex !== undefined) {
     // The whole feature, for the highlight: an array of parts, each [lon, lat, lon, lat, ...].
     const L = layers[best.layerIndex];
@@ -595,11 +609,27 @@ function findNearest(v, x, y, halves) {
   return best;
 }
 
-function pointSegment(x, y, ax, ay, bx, by) {
+function pointNearSpot(v, x, y, maxPx) {
+  let best = null;
+  for (let k = 0; k < layers.length; k++) {
+    const L = layers[k];
+    if (L.isLine) continue;
+    const xy = L.xy;
+    for (let i = 0; i < L.rec.length; i++) {
+      const d = Math.hypot(v.ox + xy[2 * i] * v.kx - x, v.oy - xy[2 * i + 1] * v.ky - y);
+      if (d <= maxPx && (!best || d < best.distance)) {
+        best = { layerIndex: k, record: L.rec[i], lon: xy[2 * i], lat: xy[2 * i + 1], distance: d };
+      }
+    }
+  }
+  return best;
+}
+
+function nearestOnSegment(x, y, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay;
   const len2 = dx * dx + dy * dy;
   const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
-  return Math.hypot(ax + t * dx - x, ay + t * dy - y);
+  return [ax + t * dx, ay + t * dy];
 }
 
 // ======================================================================================
