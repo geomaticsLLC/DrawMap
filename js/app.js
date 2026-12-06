@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=4';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=4';
-import { geodeticDistance } from './geo.js?v=4';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=5';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=5';
+import { geodeticDistance } from './geo.js?v=5';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -22,8 +22,9 @@ const SCALEBAR_MAX_MM = 40;
 const NORTH_ARROW_MM = 14;
 const FEET_PER_MILE = 5280;
 const MEASURE_PROMPT = 'Left-click successive points to measure distance.  Right-click to finish.';
-const ZOOM_PROMPT_1 = 'Zoom Window: left-click one corner of the window.  Esc cancels.';
-const ZOOM_PROMPT_2 = 'Zoom Window: right-click the opposite corner.  Esc cancels.';
+const ZOOM_PROMPT_1 = 'Zoom Window: left-click one corner of the window.  Esc or another button ends Zoom Window.';
+const ZOOM_PROMPT_2 = 'Zoom Window: right-click the opposite corner.  Esc or another button ends Zoom Window.';
+const ID_PROMPT = 'Click near a symbol (Esc or another button ends ID)';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('map');
@@ -37,7 +38,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=4', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=5', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -574,7 +575,7 @@ function setIdMode(on) {
   idMode = on;
   ui.id.setAttribute('aria-pressed', String(on));
   setCursor();
-  ui.coords.textContent = on ? 'Click near a symbol (Esc cancels)' : '';
+  ui.coords.textContent = on ? ID_PROMPT : '';
 }
 
 function setMeasureMode(on) {
@@ -637,14 +638,16 @@ function zoomWindowClick(button, p) {
     const ratio = Math.min(Math.max(1, W - 2 * m) / rectW, Math.max(1, H - 2 * m) / rectH);
     centerLon = (zoomCorner.lon + b.lon) / 2;
     centerLat = (zoomCorner.lat + b.lat) / 2;
-    setZoomWindowMode(false);                               // Pop the button out.
+    // Stay in Zoom Window mode, ready for the next window.
+    zoomCornerSet = false;
+    showPrompt(ZOOM_PROMPT_1);
     setZoom(zoomFactor * ratio);
   }
 }
 
 // ---- ID ----
 async function identify(p) {
-  setIdMode(false);
+  // ID mode stays on, so the user can identify one feature after another.
   computeTransform(W, H);
   const v = currentView(0, { x: 0, y: 0 });
   const halves = cfg.layers.map((_, k) => dotPixels(k) / 2);
@@ -816,6 +819,14 @@ for (const b of ui.pans) {
 }
 ui.id.onclick = () => { if (data && !idBusy) setIdMode(!idMode); };
 ui.measure.onclick = () => { if (data) setMeasureMode(!measureMode); };
+// ID and Zoom Window stay on until Esc, a second click on their own button, or a click on any
+// other toolbar button.
+$('toolbar').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b !== ui.id && idMode) setIdMode(false);
+  if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
+});
 
 async function chooseFolder() {
   if (canPickFolder) {
@@ -862,7 +873,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=4');
+    const m = await import('./testhooks.js?v=5');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }
