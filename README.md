@@ -13,9 +13,21 @@ the same tools as the Windows DrawMap:
 ## Privacy
 
 The page is plain HTML and JavaScript and has no server. When you open a folder, your browser
-reads the files on your own computer. Nothing is uploaded. The repository holds only the
-program; `.gitignore` blocks Shape, DBF, CSV and .cfg files so they cannot be committed by
-mistake.
+reads the files on your own computer. Nothing is uploaded. Apart from the public sample data in
+`data/`, the repository holds only the program; `.gitignore` blocks Shape, DBF, CSV and .cfg
+files everywhere else so they cannot be committed by mistake.
+
+## Sample data
+
+`data/maine/` holds public Maine data (E911 roads, road intersections and town boundaries) with
+its own `DrawMap_LinesAndPoints.txt`. Anyone can view it with **Show the Maine sample data** on
+the start page, or with the link `https://geomaticsllc.github.io/drawmap/?data=maine`. Anything
+in `data/` can be downloaded by anyone.
+
+To add another data set, make a folder `data/<name>/` with the Shape files (.shp, .shx, .dbf,
+.prj) and a `DrawMap_LinesAndPoints.txt`, run `tools/make-manifest.ps1` (GitHub Pages can't list
+a folder, so the page reads the `files.json` it writes), and open `?data=<name>`. GitHub refuses
+files over 100 MB, and a Pages site may hold at most 1 GB.
 
 ## Using it
 
@@ -64,6 +76,7 @@ draw the whole files).
 | `js/worker.js` | Reads the Shape files, draws the map image, finds features for ID, and reads DBF records. Runs in a Web Worker so the page stays responsive. |
 | `js/config.js` | Reads `DrawMap_LinesAndPoints.cfg`, with the same keys and checks as the Windows program. |
 | `js/geo.js` | UTM to Lat/Lon and geodetic distance. These give the same results as DataService2. |
-| `js/sources.js` | Folder access, and remembering the folder between visits. |
+| `js/sources.js` | Folder access, remembering the folder between visits, and reading the sample data. |
+| `data/<name>/` | Public sample data sets; `files.json` lists the files (written by `tools/make-manifest.ps1`). |
 | `js/testhooks.js`, `tools/devserver.ps1` | Testing on this computer only (`http://localhost:8765/?testdata`). |
 | `tools/set-version.ps1` | Raises the `?v=N` number in the script addresses before each release, so browsers load new files at once. |

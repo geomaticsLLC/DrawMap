@@ -1,0 +1,67 @@
+[
+    {
+        "name":  "DrawMap_LinesAndPoints.txt",
+        "kind":  "file",
+        "size":  350
+    },
+    {
+        "name":  "ME_E911ROADS.DBF",
+        "kind":  "file",
+        "size":  73453322
+    },
+    {
+        "name":  "ME_E911ROADS.prj",
+        "kind":  "file",
+        "size":  424
+    },
+    {
+        "name":  "ME_E911ROADS.shp",
+        "kind":  "file",
+        "size":  58886360
+    },
+    {
+        "name":  "ME_E911ROADS.shx",
+        "kind":  "file",
+        "size":  1239812
+    },
+    {
+        "name":  "ME_INTERSECTIONS.DBF",
+        "kind":  "file",
+        "size":  22977744
+    },
+    {
+        "name":  "ME_INTERSECTIONS.prj",
+        "kind":  "file",
+        "size":  145
+    },
+    {
+        "name":  "ME_INTERSECTIONS.SHP",
+        "kind":  "file",
+        "size":  2604828
+    },
+    {
+        "name":  "ME_INTERSECTIONS.SHX",
+        "kind":  "file",
+        "size":  744308
+    },
+    {
+        "name":  "ME_Towns.dbf",
+        "kind":  "file",
+        "size":  65734
+    },
+    {
+        "name":  "ME_Towns.prj",
+        "kind":  "file",
+        "size":  424
+    },
+    {
+        "name":  "ME_Towns.shp",
+        "kind":  "file",
+        "size":  6126736
+    },
+    {
+        "name":  "ME_Towns.shx",
+        "kind":  "file",
+        "size":  7492
+    }
+]

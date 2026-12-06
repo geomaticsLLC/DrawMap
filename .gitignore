@@ -14,3 +14,6 @@
 *.zip
 *.jpg
 DrawMap*.txt
+
+# Except the public sample data published with the page (data\<name>\, listed in files.json).
+!/data/**

@@ -66,19 +66,25 @@ class ListFolder {
   }
 }
 
-/** Test mode: a folder served by the local test server (tools/devserver.ps1). */
+/**
+ * A folder read over HTTP: the local test server (tools/devserver.ps1, which lists a folder with
+ * "?list"), or the sample data published with this page (data/<name>/, listed in files.json,
+ * written by tools/make-manifest.ps1).
+ */
 export class HttpFolder {
-  constructor(base, name) {
+  constructor(base, name, site) {
     this.base = base;
     this.name = name || 'testdata';
     this.path = this.name;
-    this.mode = 'test server';
+    this.site = !!site;
+    this.mode = site ? 'sample data' : 'test server';
     this.listing = null;
   }
   async list() {
     if (!this.listing) {
-      const r = await fetch(this.base + '?list');
-      if (!r.ok) throw new Error('Cannot list ' + this.base);
+      const url = this.base + (this.site ? 'files.json' : '?list');
+      const r = await fetch(url, { cache: 'no-cache' });
+      if (!r.ok) throw new Error(`Cannot list ${this.base} (${r.status})`);
       this.listing = await r.json();
     }
     return this.listing;
@@ -91,8 +97,14 @@ export class HttpFolder {
     return { kind: 'http', url: this.base + encodeURIComponent(name), size: e ? e.size : 0 };
   }
   async dir(name) {
-    return new HttpFolder(this.base + encodeURIComponent(name) + '/', name);
+    return new HttpFolder(this.base + encodeURIComponent(name) + '/', name, this.site);
   }
+}
+
+/** The sample data set published with the page in data/<name>/ (letters, digits, - and _ only). */
+export function sampleFolder(name) {
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error(`"${name}" is not a sample data name.`);
+  return new HttpFolder(new URL(`data/${name}/`, location.href).href, name, true);
 }
 
 export const canPickFolder = typeof window !== 'undefined' && 'showDirectoryPicker' in window;

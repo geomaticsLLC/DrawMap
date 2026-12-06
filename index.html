@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrawMap</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffcc'/%3E%3Cpath d='M1 12 L6 6 L10 9 L15 3' stroke='gray' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='6' cy='6' r='1.6' fill='red'/%3E%3Ccircle cx='10' cy='9' r='1.6' fill='red'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/app.css?v=3">
+  <link rel="stylesheet" href="css/app.css?v=4">
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Map tools">
@@ -45,6 +45,9 @@
       <p><button id="btnStartOpen" class="big">Open Folder&hellip;</button></p>
       <p class="note">Your files are read by this browser on your own computer.
          Nothing is uploaded: this page has no server.</p>
+      <p>No data of your own?  <button id="btnSample">Show the Maine sample data</button><br>
+         <span class="note">Maine E911 roads, road intersections and town boundaries, published with
+         this page (about 65 MB is downloaded).</span></p>
       <p class="note" id="browserNote" hidden>This browser cannot remember the folder, so you will
          choose it each time.  Microsoft Edge and Google Chrome remember it.</p>
       <input id="folderInput" type="file" webkitdirectory multiple hidden>
@@ -83,6 +86,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=3"></script>
+  <script type="module" src="js/app.js?v=4"></script>
 </body>
 </html>
