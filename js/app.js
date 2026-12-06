@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=7';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=7';
-import { geodeticDistance } from './geo.js?v=7';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=8';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=8';
+import { geodeticDistance } from './geo.js?v=8';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -39,7 +39,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=7', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=8', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -177,8 +177,9 @@ async function loadLayers(c) {
     return;
   }
   ui.progress.hidden = true;
-  data = res;
-  const box = data.searchBox;
+  // data.searchBox (used for the view from here on) is the map frame: the extent plus 10%.
+  const box = res.searchBox;
+  data = { ...res, extent: res.searchBox, searchBox: res.frameBox };
   const counts = data.layers.map((l, k) =>
     `${cfg.layers[k].name}: ${l.featureCount.toLocaleString()} ${l.isLine ? 'lines' : 'points'}`).join(';  ');
   setStatus(`${counts}   Lat ${box.minY.toFixed(6)} to ${box.maxY.toFixed(6)}, Lon ${box.minX.toFixed(6)} to ${box.maxX.toFixed(6)}  ` +
@@ -346,9 +347,25 @@ function paint() {
   if (highlight) drawHighlight();
   drawMeasureLine();
   drawZoomWindow();
-  const legendRight = drawLegend();
-  drawScaleBar(legendRight);
-  drawNorthArrow();
+  const R = furnitureRect();
+  const legendRight = drawLegend(R);
+  drawScaleBar(R, legendRight);
+  drawNorthArrow(R);
+}
+
+/**
+ * Where the legend, scale bar and north arrow go: the map frame on the screen (moved with the map
+ * while dragging), cut to the canvas so they stay visible when the frame is larger than the
+ * window.  The whole canvas if the frame is off the screen.
+ */
+function furnitureRect() {
+  const box = data.searchBox;
+  const a = toScreen(box.minX, box.maxY), b = toScreen(box.maxX, box.minY);
+  const r = {
+    left: Math.max(0, a.x + dragOffset.x), top: Math.max(0, a.y + dragOffset.y),
+    right: Math.min(W, b.x + dragOffset.x), bottom: Math.min(H, b.y + dragOffset.y),
+  };
+  return r.right > r.left && r.bottom > r.top ? r : { left: 0, top: 0, right: W, bottom: H };
 }
 
 function startRender(v) {
@@ -495,14 +512,20 @@ function niceNumber(max) {
 }
 
 /**
- * Scale bar centered at the bottom: 4 black/white segments in feet (under 1 mile) or miles.
+ * Scale bar centered at the bottom of R: 4 black/white segments in feet (under 1 mile) or miles.
  * It moves right if it would overlap the legend (minLeft = the legend's right edge).
  */
-function drawScaleBar(minLeft = 0) {
+function drawScaleBar(R, minLeft = 0) {
   const mpp = metersPerPixel();
   if (!(mpp > 0)) return;
   const pxPerMm = 96 * dpr / 25.4;
-  const maxFeet = SCALEBAR_MAX_MM * pxPerMm * mpp / 0.3048;
+  const margin = 4 * pxPerMm;
+  ctx.font = uiFont();
+  const minX = minLeft > 0 ? minLeft + 3 * pxPerMm + ctx.measureText('0').width / 2 + 4 * dpr : 0;
+  // Shorter than SCALEBAR_MAX_MM if R has less room (keeping space for the end label).
+  const room = R.right - margin - 4 * dpr - ctx.measureText('000 miles').width / 2 - Math.max(minX, R.left + margin);
+  const maxPx = Math.max(10 * dpr, Math.min(SCALEBAR_MAX_MM * pxPerMm, room));
+  const maxFeet = maxPx * mpp / 0.3048;
   let length, unit, feet;
   if (maxFeet < FEET_PER_MILE) {
     length = niceNumber(maxFeet); unit = 'ft'; feet = length;
@@ -510,14 +533,14 @@ function drawScaleBar(minLeft = 0) {
     length = niceNumber(maxFeet / FEET_PER_MILE); unit = length === 1 ? 'mile' : 'miles'; feet = length * FEET_PER_MILE;
   }
   if (length <= 0) return;
-  const barW = feet * 0.3048 / mpp, barH = 1.6 * pxPerMm, margin = 4 * pxPerMm;
+  const barW = feet * 0.3048 / mpp, barH = 1.6 * pxPerMm;
   const label = `${length.toLocaleString(undefined, { maximumFractionDigits: 3 })} ${unit}`;
-  ctx.font = uiFont();
   ctx.textBaseline = 'top';
   const textH = 15 * dpr;
   const labelW = ctx.measureText(label).width;
-  const minX = minLeft > 0 ? minLeft + 3 * pxPerMm + ctx.measureText('0').width / 2 + 4 * dpr : 0;
-  const x = Math.round(Math.max((W - barW) / 2, minX)), y = Math.round(H - margin - barH);
+  const maxLeft = R.right - margin - 4 * dpr - labelW / 2 - barW;
+  const x = Math.round(Math.min(Math.max((R.left + R.right - barW) / 2, minX), Math.max(minX, maxLeft)));
+  const y = Math.round(R.bottom - margin - barH);
   ctx.fillStyle = 'rgba(255,255,255,0.784)';
   ctx.fillRect(x - 4 * dpr, y - textH - 4 * dpr, barW + labelW / 2 + 8 * dpr, textH + barH + 8 * dpr);
   const segW = barW / 4;
@@ -533,18 +556,19 @@ function drawScaleBar(minLeft = 0) {
   ctx.fillText(label, x + barW - labelW / 2, y - textH);
 }
 
-/** True north arrow at the upper right (meridians are vertical, so north is straight up). */
-function drawNorthArrow() {
+/** True north arrow at the upper right of R (meridians are vertical, so north is straight up). */
+function drawNorthArrow(R) {
   const pxPerMm = 96 * dpr / 25.4;
   const h = NORTH_ARROW_MM * pxPerMm, w = h * 0.5, margin = 4 * pxPerMm;
   ctx.font = uiFont(1.3, true);
   ctx.textBaseline = 'top';
   const nW = ctx.measureText('N').width, nH = 20 * dpr;
-  const cx = W - margin - Math.max(w, nW) / 2;
-  const top = margin + nH;
+  const cx = R.right - margin - Math.max(w, nW) / 2;
+  const nTop = R.top + margin;
+  const top = nTop + nH;
   const bw = Math.max(w, nW) + 8 * dpr;
   ctx.fillStyle = 'rgba(255,255,255,0.784)';
-  ctx.fillRect(cx - bw / 2, margin - 4 * dpr, bw, nH + h + 8 * dpr);
+  ctx.fillRect(cx - bw / 2, nTop - 4 * dpr, bw, nH + h + 8 * dpr);
   const tip = [cx, top], notch = [cx, top + h * 0.75], left = [cx - w / 2, top + h], right = [cx + w / 2, top + h];
   const poly = (pts, fill) => {
     ctx.beginPath();
@@ -563,15 +587,16 @@ function drawNorthArrow() {
   ctx.closePath();
   ctx.stroke();
   ctx.fillStyle = '#000';
-  ctx.fillText('N', cx - nW / 2, margin);
+  ctx.fillText('N', cx - nW / 2, nTop);
 }
 
 /**
- * Legend at the lower left: one row per layer (LAYER1 first) with its symbol, in its color and
- * size, and the Shape file name.  Point layers show their symbol, line layers a line, polygon
- * layers an outlined square.  Returns the legend's right edge (0 if none is drawn).
+ * Legend at the lower left of R: the title LEGEND, then one row per layer (LAYER1 first) with its
+ * symbol, in its color and size, and the Shape file name.  Point layers show their symbol, line
+ * layers a line, polygon layers an outlined square.  Returns the legend's right edge (0 if none).
  */
-function drawLegend() {
+const LEGEND_TITLE = 'LEGEND';
+function drawLegend(R) {
   if (!cfg || !data) return 0;
   const pxPerMm = 96 * dpr / 25.4;
   const margin = 4 * pxPerMm, pad = 4 * dpr, gap = 6 * dpr;
@@ -589,15 +614,22 @@ function drawLegend() {
     };
   });
   const textW = Math.max(...rows.map((r) => ctx.measureText(r.label).width));
-  const boxW = pad + sampleW + gap + textW + pad;
-  const boxH = pad + rows.reduce((s, r) => s + r.h, 0) + pad;
-  const x0 = Math.round(margin), y0 = Math.round(H - margin - boxH);
+  ctx.font = uiFont(1, true);
+  const titleW = ctx.measureText(LEGEND_TITLE).width, titleH = textH + 4 * dpr;
+  ctx.font = uiFont();
+  const boxW = Math.max(pad + sampleW + gap + textW + pad, pad + titleW + pad);
+  const boxH = pad + titleH + rows.reduce((s, r) => s + r.h, 0) + pad;
+  const x0 = Math.round(R.left + margin), y0 = Math.round(R.bottom - margin - boxH);
   ctx.fillStyle = 'rgba(255,255,255,0.784)';
   ctx.fillRect(x0, y0, boxW, boxH);
   ctx.strokeStyle = 'rgba(0,0,0,0.35)';
   ctx.lineWidth = 1;
   ctx.strokeRect(x0 + 0.5, y0 + 0.5, Math.round(boxW) - 1, Math.round(boxH) - 1);
-  let y = y0 + pad;
+  ctx.font = uiFont(1, true);
+  ctx.fillStyle = '#000';
+  ctx.fillText(LEGEND_TITLE, x0 + (boxW - titleW) / 2, y0 + pad + titleH / 2);
+  ctx.font = uiFont();
+  let y = y0 + pad + titleH;
   for (const r of rows) {
     const cx = x0 + pad + sampleW / 2, cy = y + r.h / 2;
     ctx.fillStyle = r.color;
@@ -956,7 +988,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=7');
+    const m = await import('./testhooks.js?v=8');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }

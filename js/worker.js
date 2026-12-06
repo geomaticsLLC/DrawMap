@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=7';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=8';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -106,6 +106,7 @@ const SHAPE_NAMES = {
   0: 'NULL', 1: 'POINT', 3: 'POLYLINE', 5: 'POLYGON', 8: 'MULTIPOINT', 11: 'POINTZ', 13: 'POLYLINEZ',
   15: 'POLYGONZ', 18: 'MULTIPOINTZ', 21: 'POINTM', 23: 'POLYLINEM', 25: 'POLYGONM', 28: 'MULTIPOINTM', 31: 'MULTIPATCH',
 };
+const FRAME_GROWTH = 0.10;   // The map frame is the extent plus 10% of its width and height.
 const POINT_TYPES = [1, 11, 21];
 const LINE_TYPES = [3, 13, 23, 5, 15, 25];
 
@@ -135,10 +136,15 @@ async function load(m) {
     extent = layersExtent();
     if (!extent) throw new Error('No layer has any feature with valid coordinates.');
   }
-  searchBox = extent;
+  // The map frame: the extent made 10% wider and taller (5% on each side).  It is drawn as the
+  // dashed outline, Full Extent fits it to the window, and the map furniture stays inside it.
+  const ex = (extent.maxX - extent.minX) * FRAME_GROWTH / 2, ey = (extent.maxY - extent.minY) * FRAME_GROWTH / 2;
+  const frame = { minX: extent.minX - ex, minY: extent.minY - ey, maxX: extent.maxX + ex, maxY: extent.maxY + ey };
+  searchBox = frame;
   self.postMessage({
     type: 'loaded',
     searchBox: extent,
+    frameBox: frame,
     elapsedMs: performance.now() - t0,
     layers: layers.map((L) => ({
       isLine: L.isLine, shapeType: L.shapeType, recordsRead: L.recordsRead, symbolType: L.symbolType,
@@ -336,7 +342,7 @@ function drawMap(v, symbols, background) {
   ctx.fillStyle = `rgb(${background[0]},${background[1]},${background[2]})`;
   ctx.fillRect(0, 0, v.width, v.height);
 
-  // Search box outline (gray, dashed), clipped to just outside the image.
+  // Map frame outline (gray, dashed), clipped to just outside the image.
   if (searchBox) {
     const pad = 10;
     const x1 = Math.max(v.ox + searchBox.minX * v.kx, -pad), y1 = Math.max(v.oy - searchBox.maxY * v.ky, -pad);
