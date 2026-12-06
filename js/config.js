@@ -16,6 +16,8 @@
 //   LAYERn_LOOKUP_SEARCH   The lookup fields searched, e.g. RD1,RD2 (default: the first one).
 //                          With two or more, "MAIN ST & ELM" finds one name in each field.
 //   LAYERn_LOOKUP_LABEL    The box's label (default: the first lookup field).
+//   LAYERn_LOOKUP_SORT     Lookup fields the match list is sorted by, e.g. TOWN (default: names
+//                          that start with the text first, then the others).
 //   LAYERn_LOOKUP_ORDER    Position of the box among the Find boxes, 1 = leftmost (default: the
 //                          layer number).
 //   MAP_BACKGROUND_COLOR   Map background color, written the same way.  Default WHITE.
@@ -30,7 +32,7 @@ export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'LINE']
 
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
   'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR'];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER)?$/i;
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -118,7 +120,7 @@ function readLayer(n, value, errors) {
   const key = `LAYER${n}`;
   const layer = {
     number: n, name: key, shapePath: value(key), symbolType: 'DOT', symbolTypeGiven: false,
-    symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [], lookupSearch: [], lookupLabel: '', lookupOrder: n,
+    symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [], lookupSearch: [], lookupSort: [], lookupLabel: '', lookupOrder: n,
   };
   const fieldList = (k) => {
     const s = value(`${key}${k}`);
@@ -136,6 +138,9 @@ function readLayer(n, value, errors) {
     if (layer.lookupSearch.length === 0) layer.lookupSearch = [layer.lookupFields[0]];
     const missing = layer.lookupSearch.filter((s) => !layer.lookupFields.some((f) => f.toUpperCase() === s.toUpperCase()));
     if (missing.length > 0) errors.push(`${key}_LOOKUP_SEARCH fields must also be in ${key}_LOOKUP_FIELDS (not there: ${missing.join(', ')}).`);
+    layer.lookupSort = fieldList('_LOOKUP_SORT');
+    const notListed = layer.lookupSort.filter((s) => !layer.lookupFields.some((f) => f.toUpperCase() === s.toUpperCase()));
+    if (notListed.length > 0) errors.push(`${key}_LOOKUP_SORT fields must also be in ${key}_LOOKUP_FIELDS (not there: ${notListed.join(', ')}).`);
     layer.lookupLabel = value(`${key}_LOOKUP_LABEL`) || layer.lookupFields[0];
     const order = value(`${key}_LOOKUP_ORDER`);
     if (order.length > 0) {

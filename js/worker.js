@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=17';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=18';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -677,6 +677,7 @@ async function lookupBuild(m) {
     if (i < 0) throw new Error(`${L.name}_LOOKUP_SEARCH field "${name}" must also be in ${L.name}_LOOKUP_FIELDS.`);
     return i;
   });
+  const sortAt = (m.sortFields || []).map((name) => fs.findIndex((f) => f.name.toUpperCase() === name.toUpperCase())).filter((i) => i >= 0);
 
   // DBF record number -> loaded feature (-1 if the feature was not loaded).
   const recs = L.isLine ? L.featRec : L.rec;
@@ -699,7 +700,9 @@ async function lookupBuild(m) {
     const key = values.join('\t').toUpperCase();
     let e = byKey.get(key);
     if (!e) {
-      e = { values, search: searchAt.map((i) => values[i].toUpperCase()), sortKey: key, feats: [] };
+      // LOOKUP_SORT fields first (e.g. TOWN), then all the fields; \0 sorts before any letter.
+      const sortKey = sortAt.length > 0 ? sortAt.map((i) => values[i].toUpperCase()).join('\0') + '\0\0' + key : key;
+      e = { values, search: searchAt.map((i) => values[i].toUpperCase()), sortKey, feats: [] };
       byKey.set(key, e);
       entries.push(e);
     }
@@ -707,7 +710,7 @@ async function lookupBuild(m) {
     indexed++;
   }
   entries.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
-  lookups.set(m.layerIndex, { fields: fs.map((f) => f.name), searchFields: searchAt.map((i) => fs[i].name), entries });
+  lookups.set(m.layerIndex, { fields: fs.map((f) => f.name), searchFields: searchAt.map((i) => fs[i].name), sorted: sortAt.length > 0, entries });
   self.postMessage({
     type: 'lookupBuilt', id: m.id, fields: fs.map((f) => f.name), entries: entries.length, features: indexed,
     ms: performance.now() - t0,
@@ -716,8 +719,9 @@ async function lookupBuild(m) {
 
 /**
  * Entries whose search fields contain the text (case ignored); those where one starts with it
- * first.  Text with "&" (two names, e.g. "MAIN ST & ELM") needs one name in one search field and
- * the other in another, in either order.
+ * first, unless LOOKUP_SORT is given (then all in that order, e.g. by town).  Text with "&" (two
+ * names, e.g. "MAIN ST & ELM") needs one name in one search field and the other in another, in
+ * either order.
  */
 function lookupFind(m) {
   const lk = lookups.get(m.layerIndex);
@@ -726,7 +730,7 @@ function lookupFind(m) {
   const starts = [], contains = [];
   lk.entries.forEach((e, i) => {
     const rank = matchRank(e.search, terms);
-    if (rank === 0) starts.push(i); else if (rank === 1) contains.push(i);
+    if (rank === 0 && !lk.sorted) starts.push(i); else if (rank >= 0) contains.push(i);
   });
   const all = starts.concat(contains);
   const rows = all.slice(0, LOOKUP_MAX_ROWS).map((i) => ({
