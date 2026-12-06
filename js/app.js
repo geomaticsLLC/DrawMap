@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=6';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=6';
-import { geodeticDistance } from './geo.js?v=6';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=7';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=7';
+import { geodeticDistance } from './geo.js?v=7';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -39,7 +39,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=6', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=7', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -346,7 +346,8 @@ function paint() {
   if (highlight) drawHighlight();
   drawMeasureLine();
   drawZoomWindow();
-  drawScaleBar();
+  const legendRight = drawLegend();
+  drawScaleBar(legendRight);
   drawNorthArrow();
 }
 
@@ -493,8 +494,11 @@ function niceNumber(max) {
   return p;
 }
 
-/** Scale bar centered at the bottom: 4 black/white segments in feet (under 1 mile) or miles. */
-function drawScaleBar() {
+/**
+ * Scale bar centered at the bottom: 4 black/white segments in feet (under 1 mile) or miles.
+ * It moves right if it would overlap the legend (minLeft = the legend's right edge).
+ */
+function drawScaleBar(minLeft = 0) {
   const mpp = metersPerPixel();
   if (!(mpp > 0)) return;
   const pxPerMm = 96 * dpr / 25.4;
@@ -512,7 +516,8 @@ function drawScaleBar() {
   ctx.textBaseline = 'top';
   const textH = 15 * dpr;
   const labelW = ctx.measureText(label).width;
-  const x = Math.round((W - barW) / 2), y = Math.round(H - margin - barH);
+  const minX = minLeft > 0 ? minLeft + 3 * pxPerMm + ctx.measureText('0').width / 2 + 4 * dpr : 0;
+  const x = Math.round(Math.max((W - barW) / 2, minX)), y = Math.round(H - margin - barH);
   ctx.fillStyle = 'rgba(255,255,255,0.784)';
   ctx.fillRect(x - 4 * dpr, y - textH - 4 * dpr, barW + labelW / 2 + 8 * dpr, textH + barH + 8 * dpr);
   const segW = barW / 4;
@@ -559,6 +564,63 @@ function drawNorthArrow() {
   ctx.stroke();
   ctx.fillStyle = '#000';
   ctx.fillText('N', cx - nW / 2, margin);
+}
+
+/**
+ * Legend at the lower left: one row per layer (LAYER1 first) with its symbol, in its color and
+ * size, and the Shape file name.  Point layers show their symbol, line layers a line, polygon
+ * layers an outlined square.  Returns the legend's right edge (0 if none is drawn).
+ */
+function drawLegend() {
+  if (!cfg || !data) return 0;
+  const pxPerMm = 96 * dpr / 25.4;
+  const margin = 4 * pxPerMm, pad = 4 * dpr, gap = 6 * dpr;
+  const sampleW = 8 * pxPerMm;
+  ctx.font = uiFont();
+  ctx.textBaseline = 'middle';
+  const textH = 15 * dpr;
+  const rows = cfg.layers.map((lc, k) => {
+    const size = dotPixels(k);
+    return {
+      label: lc.shapePath.split(/[\\/]/).pop().replace(/\.shp$/i, ''),
+      size, color: cssColor(lc.color), isLine: data.layers[k].isLine,
+      polygon: /^POLYGON/.test(data.layers[k].shapeType), symbol: data.layers[k].symbolType,
+      h: Math.max(textH, Math.min(size, 3 * textH)) + 2 * dpr,
+    };
+  });
+  const textW = Math.max(...rows.map((r) => ctx.measureText(r.label).width));
+  const boxW = pad + sampleW + gap + textW + pad;
+  const boxH = pad + rows.reduce((s, r) => s + r.h, 0) + pad;
+  const x0 = Math.round(margin), y0 = Math.round(H - margin - boxH);
+  ctx.fillStyle = 'rgba(255,255,255,0.784)';
+  ctx.fillRect(x0, y0, boxW, boxH);
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0 + 0.5, y0 + 0.5, Math.round(boxW) - 1, Math.round(boxH) - 1);
+  let y = y0 + pad;
+  for (const r of rows) {
+    const cx = x0 + pad + sampleW / 2, cy = y + r.h / 2;
+    ctx.fillStyle = r.color;
+    ctx.strokeStyle = r.color;
+    if (r.polygon) {
+      const s = Math.min(sampleW, textH) * 0.8;
+      ctx.lineWidth = r.size;
+      ctx.strokeRect(cx - s / 2, cy - s / 2, s, s);
+    } else if (r.isLine) {
+      ctx.lineWidth = r.size;
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(x0 + pad, cy);
+      ctx.lineTo(x0 + pad + sampleW, cy);
+      ctx.stroke();
+    } else {
+      drawSymbol(ctx, r.symbol, cx, cy, Math.min(r.size, 3 * textH));
+    }
+    ctx.fillStyle = '#000';
+    ctx.fillText(r.label, x0 + pad + sampleW + gap, cy);
+    y += r.h;
+  }
+  return x0 + boxW;
 }
 
 // ======================================================================================
@@ -894,7 +956,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=6');
+    const m = await import('./testhooks.js?v=7');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }
