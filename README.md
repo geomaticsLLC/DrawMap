@@ -4,7 +4,7 @@ DrawMap in a web browser. It draws the ESRI Shape file layers named in
 `DrawMap_LinesAndPoints.cfg`: points, lines and polygon outlines, in Lat/Lon or UTM. It has
 the same tools as the Windows DrawMap:
 
-- Full Extent, Zoom In, Zoom Out, Zoom Window
+- Full Extent, Zoom In, Zoom Out, Window (zoom to a window), Drag
 - the pan buttons, mouse-wheel zoom and dragging
 - ID, which shows a feature's DBF record
 - Measure Dist
@@ -72,7 +72,7 @@ draw the whole files).
 | File | Purpose |
 |---|---|
 | `index.html`, `css/app.css` | The page. |
-| `js/app.js` | Toolbar, map view, mouse and keyboard, ID, Measure, Zoom Window, scale bar, north arrow. |
+| `js/app.js` | Toolbar, map view, mouse and keyboard, ID, Measure, Window, Drag, scale bar, north arrow. |
 | `js/worker.js` | Reads the Shape files, draws the map image, finds features for ID, and reads DBF records. Runs in a Web Worker so the page stays responsive. |
 | `js/config.js` | Reads `DrawMap_LinesAndPoints.cfg`, with the same keys and checks as the Windows program. |
 | `js/geo.js` | UTM to Lat/Lon and geodetic distance. These give the same results as DataService2. |

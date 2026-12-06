@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=5';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=5';
-import { geodeticDistance } from './geo.js?v=5';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=6';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=6';
+import { geodeticDistance } from './geo.js?v=6';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -22,15 +22,16 @@ const SCALEBAR_MAX_MM = 40;
 const NORTH_ARROW_MM = 14;
 const FEET_PER_MILE = 5280;
 const MEASURE_PROMPT = 'Left-click successive points to measure distance.  Right-click to finish.';
-const ZOOM_PROMPT_1 = 'Zoom Window: left-click one corner of the window.  Esc or another button ends Zoom Window.';
-const ZOOM_PROMPT_2 = 'Zoom Window: right-click the opposite corner.  Esc or another button ends Zoom Window.';
+const ZOOM_PROMPT_1 = 'Window: left-click one corner of the window.  Esc or another button ends Window.';
+const ZOOM_PROMPT_2 = 'Window: right-click the opposite corner.  Esc or another button ends Window.';
+const DRAG_PROMPT = 'Drag: hold the left mouse button down and move the mouse to move the map.  Esc or another button ends Drag.';
 const ID_PROMPT = 'Click near a symbol (Esc or another button ends ID)';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('map');
 const ctx = canvas.getContext('2d');
 const ui = {
-  full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'),
+  full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'), drag: $('btnDrag'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
@@ -38,7 +39,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=5', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=6', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -81,6 +82,7 @@ let renderBusy = false, renderingView = null, failedView = null;
 
 let idMode = false, idBusy = false;
 let measureMode = false, measurePoints = [], measureTotalFeet = 0;
+let dragMode = false;
 let zoomWindowMode = false, zoomCornerSet = false, zoomCorner = null, zoomMouse = { x: 0, y: 0 };
 let highlight = null, highlightTimer = 0;
 let dragging = false, dragStart = { x: 0, y: 0 }, dragOffset = { x: 0, y: 0 }, dragMoved = false, lastDragMoved = false;
@@ -189,6 +191,7 @@ function resetMap() {
   setIdMode(false);
   setMeasureMode(false);
   setZoomWindowMode(false);
+  setDragMode(false);
   data = null;
   highlight = null;
   if (mapImage) mapImage.close();
@@ -239,7 +242,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.id, ui.measure, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.measure, ...ui.pans]) b.disabled = !loaded;
   ui.zoomLabel.textContent = !loaded ? '' : zoomFactor >= 1
     ? `Zoom: ${Math.round(zoomFactor).toLocaleString()}x`
     : `Zoom: 1/${Math.round(1 / zoomFactor).toLocaleString()}x`;
@@ -559,9 +562,21 @@ function drawNorthArrow() {
 }
 
 // ======================================================================================
-// Modes: ID, Measure Dist and Zoom Window exclude each other.
+// Modes: ID, Measure Dist, Window and Drag exclude each other.
 function setCursor() {
   canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode);
+  canvas.classList.toggle('grab', dragMode);
+}
+
+/** Drag: the left button held down on the map moves the map (same scale). */
+function setDragMode(on) {
+  if (on && idMode) setIdMode(false);
+  if (on && measureMode) setMeasureMode(false);
+  if (on && zoomWindowMode) setZoomWindowMode(false);
+  dragMode = on;
+  ui.drag.setAttribute('aria-pressed', String(on));
+  setCursor();
+  showPrompt(on ? DRAG_PROMPT : '');
 }
 
 function showPrompt(text) {
@@ -570,6 +585,7 @@ function showPrompt(text) {
 }
 
 function setIdMode(on) {
+  if (on && dragMode) setDragMode(false);
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
   idMode = on;
@@ -579,6 +595,7 @@ function setIdMode(on) {
 }
 
 function setMeasureMode(on) {
+  if (on && dragMode) setDragMode(false);
   if (on && idMode) setIdMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
   measureMode = on;
@@ -593,6 +610,7 @@ function setMeasureMode(on) {
 }
 
 function setZoomWindowMode(on) {
+  if (on && dragMode) setDragMode(false);
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
   zoomWindowMode = on;
@@ -804,6 +822,7 @@ document.addEventListener('keydown', (e) => {
   if (idMode) setIdMode(false);
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
+  else if (dragMode) setDragMode(false);
   else return;
   e.preventDefault();
 });
@@ -813,19 +832,21 @@ ui.full.onclick = showFullExtent;
 ui.zoomIn.onclick = () => setZoom(zoomFactor * 2);
 ui.zoomOut.onclick = () => setZoom(zoomFactor / 2);
 ui.zoomWindow.onclick = () => { if (data) setZoomWindowMode(!zoomWindowMode); };
+ui.drag.onclick = () => { if (data) setDragMode(!dragMode); };
 for (const b of ui.pans) {
   const [dx, dy] = b.dataset.pan.split(',').map(Number);
   b.onclick = () => pan(dx, dy);
 }
 ui.id.onclick = () => { if (data && !idBusy) setIdMode(!idMode); };
 ui.measure.onclick = () => { if (data) setMeasureMode(!measureMode); };
-// ID and Zoom Window stay on until Esc, a second click on their own button, or a click on any
+// ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
 // other toolbar button.
 $('toolbar').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b !== ui.id && idMode) setIdMode(false);
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
+  if (b !== ui.drag && dragMode) setDragMode(false);
 });
 
 async function chooseFolder() {
@@ -873,7 +894,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=5');
+    const m = await import('./testhooks.js?v=6');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }

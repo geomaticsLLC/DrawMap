@@ -59,6 +59,8 @@ body {
 }
 #map.cross { cursor: crosshair; }
 #map.move { cursor: move; }
+#map.grab { cursor: grab; }
+#map.grab.move { cursor: grabbing; }
 #prompt {
   position: absolute;
   top: 8px;
