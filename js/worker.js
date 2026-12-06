@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=12';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=13';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -23,6 +23,9 @@ self.onmessage = async (e) => {
     else if (m.type === 'render') render(m);
     else if (m.type === 'nearest') nearest(m);
     else if (m.type === 'record') await record(m);
+    else if (m.type === 'lookupBuild') await lookupBuild(m);
+    else if (m.type === 'lookupFind') lookupFind(m);
+    else if (m.type === 'lookupFeatures') lookupFeatures(m);
     else if (m.type === 'renderTest') renderTest(m);
     else if (m.type === 'idTest') await idTest(m);
   } catch (err) {
@@ -645,6 +648,105 @@ async function readDbfHeader(src, cpgDesc) {
   let decoder;
   try { decoder = new TextDecoder(enc); } catch { decoder = new TextDecoder('windows-1252'); }
   return { numRecords, headerLength, recordLength, fields, decoder };
+}
+
+// ======================================================================================
+// Street lookup: an index of one layer's features by the values of its LOOKUP_FIELDS (for
+// example StreetName and LCity).  Each different combination of values is one entry, with the
+// features that have it.  Only features that were loaded (inside the search box) are included.
+let lookup = null;      // {layerIndex, fields: [names], entries: [{values, upper, feats}]}
+const LOOKUP_MAX_ROWS = 500;
+
+async function lookupBuild(m) {
+  const t0 = performance.now();
+  lookup = null;
+  const L = layers[m.layerIndex];
+  if (!L.dbf) throw new Error(`The .DBF file of ${L.displayName} was not found beside the Shape file.`);
+  const src = openSource(L.dbf);
+  if (!L.dbfHeader) L.dbfHeader = await readDbfHeader(src, L.cpg);
+  const hd = L.dbfHeader;
+  const fs = m.fields.map((name) => {
+    const f = hd.fields.find((x) => x.name.toUpperCase() === name.toUpperCase());
+    if (!f) throw new Error(`${L.displayName}: the .DBF file has no field "${name}" (${L.name}_LOOKUP_FIELDS).`);
+    return f;
+  });
+
+  // DBF record number -> loaded feature (-1 if the feature was not loaded).
+  const recs = L.isLine ? L.featRec : L.rec;
+  const featOf = new Int32Array(hd.numRecords + 1).fill(-1);
+  for (let i = 0; i < recs.length; i++) if (recs[i] <= hd.numRecords) featOf[recs[i]] = i;
+
+  const byKey = new Map(), entries = [];
+  const reader = new SequentialReader(src, hd.headerLength);
+  let indexed = 0, nextReport = 0;
+  for (let r = 1; r <= hd.numRecords; r++) {
+    if (!(await reader.ensure(hd.recordLength))) break;
+    const buf = reader.buf, o = reader.off;
+    reader.off += hd.recordLength;
+    const p = Math.floor(100 * r / hd.numRecords);
+    if (p >= nextReport) { self.postMessage({ type: 'progress', percent: p }); nextReport = p + 2; }
+    const fi = featOf[r];
+    if (fi < 0 || buf[o] === 0x2a) continue;               // Not loaded, or marked deleted.
+    const values = fs.map((f) => hd.decoder.decode(buf.subarray(o + f.offset, o + f.offset + f.length)).replace(/\0/g, '').trim());
+    if (values[0].length === 0) continue;
+    const key = values.join('\t').toUpperCase();
+    let e = byKey.get(key);
+    if (!e) {
+      e = { values, upper: values[0].toUpperCase(), sortKey: key, feats: [] };
+      byKey.set(key, e);
+      entries.push(e);
+    }
+    e.feats.push(fi);
+    indexed++;
+  }
+  entries.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+  lookup = { layerIndex: m.layerIndex, fields: fs.map((f) => f.name), entries };
+  self.postMessage({
+    type: 'lookupBuilt', id: m.id, fields: lookup.fields, entries: entries.length, features: indexed,
+    ms: performance.now() - t0,
+  });
+}
+
+/** Entries whose first value contains the text (case ignored); those starting with it first. */
+function lookupFind(m) {
+  if (!lookup) throw new Error('The lookup index is not built.');
+  const q = m.text.trim().toUpperCase();
+  const starts = [], contains = [];
+  lookup.entries.forEach((e, i) => {
+    const at = e.upper.indexOf(q);
+    if (at === 0) starts.push(i); else if (at > 0) contains.push(i);
+  });
+  const all = starts.concat(contains);
+  const rows = all.slice(0, LOOKUP_MAX_ROWS).map((i) => ({
+    index: i, values: lookup.entries[i].values, count: lookup.entries[i].feats.length,
+  }));
+  self.postMessage({ type: 'lookupFound', id: m.id, fields: lookup.fields, rows, total: all.length });
+}
+
+/** The features of one entry, for the highlight, and their Lat/Lon bounds. */
+function lookupFeatures(m) {
+  const e = lookup.entries[m.index];
+  const L = layers[lookup.layerIndex];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const features = [];
+  for (const f of e.feats) {
+    if (L.isLine) {
+      const b = 4 * f;
+      minX = Math.min(minX, L.featBox[b]); minY = Math.min(minY, L.featBox[b + 1]);
+      maxX = Math.max(maxX, L.featBox[b + 2]); maxY = Math.max(maxY, L.featBox[b + 3]);
+      const parts = [];
+      for (let p = L.featPart[f]; p < L.featPart[f + 1]; p++) parts.push(L.coords.slice(2 * L.partStart[p], 2 * L.partStart[p + 1]));
+      features.push({ parts });
+    } else {
+      const lon = L.xy[2 * f], lat = L.xy[2 * f + 1];
+      minX = Math.min(minX, lon); minY = Math.min(minY, lat); maxX = Math.max(maxX, lon); maxY = Math.max(maxY, lat);
+      features.push({ lon, lat });
+    }
+  }
+  self.postMessage({
+    type: 'lookupFeaturesResult', id: m.id, layerIndex: lookup.layerIndex, isLine: L.isLine, features,
+    bounds: { minX, minY, maxX, maxY }, values: e.values,
+  });
 }
 
 // ======================================================================================

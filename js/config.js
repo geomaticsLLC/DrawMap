@@ -10,6 +10,9 @@
 //   LAYERn_SYMBOL_SIZE_MM  Symbol size, or line width for LINE, in millimeters (default 1).
 //   LAYERn_SYMBOL_COLOR    Color name (RED, DarkGreen, PALE YELLOW ...), #RRGGBB, or R,G,B.
 //                          LAYERn_SYNBOL_COLOR is accepted too.  Default RED.
+//   LAYERn_LOOKUP_FIELDS   DBF fields for the Street lookup box, e.g. StreetName,LCity: the first
+//                          is searched; it and the others are listed for each match (one row per
+//                          different combination).  Only the first layer that has it is used.
 //   MAP_BACKGROUND_COLOR   Map background color, written the same way.  Default WHITE.
 //   LOWER_LEFT_LAT_LON     One corner of the extract box: Lat,Lon in decimal degrees.
 //   UPPER_RIGHT_LAT_LON    The opposite corner.  If both are left out, the whole Shape files
@@ -22,7 +25,7 @@ export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'LINE']
 
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
   'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR'];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR)?$/i;
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_LOOKUP_FIELDS)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -110,8 +113,16 @@ function readLayer(n, value, errors) {
   const key = `LAYER${n}`;
   const layer = {
     number: n, name: key, shapePath: value(key), symbolType: 'DOT', symbolTypeGiven: false,
-    symbolSizeMm: 1.0, color: [255, 0, 0],
+    symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [],
   };
+  const lf = value(`${key}_LOOKUP_FIELDS`);
+  if (lf.length > 0) {
+    layer.lookupFields = lf.split(/[,;]/).map((f) => f.trim()).filter((f) => f.length > 0);
+    if (layer.lookupFields.some((f) => !/^[A-Za-z0-9_]{1,11}$/.test(f))) {
+      errors.push(`${key}_LOOKUP_FIELDS must be DBF field names separated by commas (found "${lf}").`);
+      layer.lookupFields = [];
+    }
+  }
   if (layer.shapePath.length === 0) {
     errors.push(`${key} is missing.`);
   } else if (!/\.shp$/i.test(layer.shapePath)) {

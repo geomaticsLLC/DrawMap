@@ -55,6 +55,15 @@ All the other settings work the same way: symbol type, size and color,
 `MAP_BACKGROUND_COLOR`, and `LOWER_LEFT_LAT_LON` / `UPPER_RIGHT_LAT_LON` (leave both out to
 draw the whole files).
 
+### Find a name (LOOKUP_FIELDS)
+
+`LAYERn_LOOKUP_FIELDS=StreetName,LCity` adds a text box and a **Find** button to the toolbar
+(both versions). Type a name, or part of one, and press Enter. The first field is searched
+(case ignored; names that start with the text are listed first). One match zooms straight to
+it; several open a list showing every field named and the number of segments, to pick from.
+The features found are highlighted in yellow until Esc or the next Find. The index is built
+from the .DBF file at the first Find. Only the first layer with this setting is used.
+
 ## Publishing on GitHub Pages
 
 1. On github.com, create a new **public** repository, for example `drawmap`. Pages is free
