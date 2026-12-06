@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=16';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=17';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -651,24 +651,31 @@ async function readDbfHeader(src, cpgDesc) {
 }
 
 // ======================================================================================
-// Street lookup: an index of one layer's features by the values of its LOOKUP_FIELDS (for
-// example StreetName and LCity).  Each different combination of values is one entry, with the
-// features that have it.  Only features that were loaded (inside the search box) are included.
-let lookup = null;      // {layerIndex, fields: [names], entries: [{values, upper, feats}]}
+// Lookups (LAYERn_LOOKUP_FIELDS): an index of a layer's features by the values of its lookup
+// fields (for example StreetName and LCity, or RD1, RD2 and TOWN).  Each different combination
+// of values is one entry, with the features that have it.  The LOOKUP_SEARCH fields (a subset of
+// the lookup fields) are the ones searched.  Only loaded features (inside the search box) count.
+const lookups = new Map();  // layerIndex -> {fields: [names], entries: [{values, search: [upper], sortKey, feats}]}
 const LOOKUP_MAX_ROWS = 500;
 
 async function lookupBuild(m) {
   const t0 = performance.now();
-  lookup = null;
+  lookups.delete(m.layerIndex);
   const L = layers[m.layerIndex];
   if (!L.dbf) throw new Error(`The .DBF file of ${L.displayName} was not found beside the Shape file.`);
   const src = openSource(L.dbf);
   if (!L.dbfHeader) L.dbfHeader = await readDbfHeader(src, L.cpg);
   const hd = L.dbfHeader;
-  const fs = m.fields.map((name) => {
+  const fieldOf = (name, key) => {
     const f = hd.fields.find((x) => x.name.toUpperCase() === name.toUpperCase());
-    if (!f) throw new Error(`${L.displayName}: the .DBF file has no field "${name}" (${L.name}_LOOKUP_FIELDS).`);
+    if (!f) throw new Error(`${L.displayName}: the .DBF file has no field "${name}" (${L.name}_${key}).`);
     return f;
+  };
+  const fs = m.fields.map((name) => fieldOf(name, 'LOOKUP_FIELDS'));
+  const searchAt = m.searchFields.map((name) => {
+    const i = fs.findIndex((f) => f.name.toUpperCase() === name.toUpperCase());
+    if (i < 0) throw new Error(`${L.name}_LOOKUP_SEARCH field "${name}" must also be in ${L.name}_LOOKUP_FIELDS.`);
+    return i;
   });
 
   // DBF record number -> loaded feature (-1 if the feature was not loaded).
@@ -688,11 +695,11 @@ async function lookupBuild(m) {
     const fi = featOf[r];
     if (fi < 0 || buf[o] === 0x2a) continue;               // Not loaded, or marked deleted.
     const values = fs.map((f) => hd.decoder.decode(buf.subarray(o + f.offset, o + f.offset + f.length)).replace(/\0/g, '').trim());
-    if (values[0].length === 0) continue;
+    if (searchAt.every((i) => values[i].length === 0)) continue;
     const key = values.join('\t').toUpperCase();
     let e = byKey.get(key);
     if (!e) {
-      e = { values, upper: values[0].toUpperCase(), sortKey: key, feats: [] };
+      e = { values, search: searchAt.map((i) => values[i].toUpperCase()), sortKey: key, feats: [] };
       byKey.set(key, e);
       entries.push(e);
     }
@@ -700,33 +707,68 @@ async function lookupBuild(m) {
     indexed++;
   }
   entries.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
-  lookup = { layerIndex: m.layerIndex, fields: fs.map((f) => f.name), entries };
+  lookups.set(m.layerIndex, { fields: fs.map((f) => f.name), searchFields: searchAt.map((i) => fs[i].name), entries });
   self.postMessage({
-    type: 'lookupBuilt', id: m.id, fields: lookup.fields, entries: entries.length, features: indexed,
+    type: 'lookupBuilt', id: m.id, fields: fs.map((f) => f.name), entries: entries.length, features: indexed,
     ms: performance.now() - t0,
   });
 }
 
-/** Entries whose first value contains the text (case ignored); those starting with it first. */
+/**
+ * Entries whose search fields contain the text (case ignored); those where one starts with it
+ * first.  Text with "&" (two names, e.g. "MAIN ST & ELM") needs one name in one search field and
+ * the other in another, in either order.
+ */
 function lookupFind(m) {
-  if (!lookup) throw new Error('The lookup index is not built.');
-  const q = m.text.trim().toUpperCase();
+  const lk = lookups.get(m.layerIndex);
+  if (!lk) throw new Error('The lookup index is not built.');
+  const terms = m.text.split('&').map((s) => s.trim().toUpperCase()).filter((s) => s.length > 0);
   const starts = [], contains = [];
-  lookup.entries.forEach((e, i) => {
-    const at = e.upper.indexOf(q);
-    if (at === 0) starts.push(i); else if (at > 0) contains.push(i);
+  lk.entries.forEach((e, i) => {
+    const rank = matchRank(e.search, terms);
+    if (rank === 0) starts.push(i); else if (rank === 1) contains.push(i);
   });
   const all = starts.concat(contains);
   const rows = all.slice(0, LOOKUP_MAX_ROWS).map((i) => ({
-    index: i, values: lookup.entries[i].values, count: lookup.entries[i].feats.length,
+    index: i, values: lk.entries[i].values, count: lk.entries[i].feats.length,
   }));
-  self.postMessage({ type: 'lookupFound', id: m.id, fields: lookup.fields, rows, total: all.length });
+  self.postMessage({ type: 'lookupFound', id: m.id, fields: lk.fields, searchFields: lk.searchFields, rows, total: all.length });
+}
+
+/** 0 = a search field starts with the (first) term, 1 = contained, -1 = no match. */
+function matchRank(search, terms) {
+  if (terms.length === 0) return -1;
+  if (terms.length === 1 || search.length < 2) {
+    // One name (with a single search field, "&" is taken as part of the name).
+    const q = terms.join(' & ');
+    let best = -1;
+    for (const s of search) {
+      const at = s.indexOf(q);
+      if (at === 0) return 0;
+      if (at > 0) best = 1;
+    }
+    return best;
+  }
+  // Two names: one in each of two different search fields.
+  let best = -1;
+  for (let i = 0; i < search.length; i++) {
+    const a = search[i].indexOf(terms[0]);
+    if (a < 0) continue;
+    for (let j = 0; j < search.length; j++) {
+      if (j === i || search[j].indexOf(terms[1]) < 0) continue;
+      const rank = a === 0 && search[j].indexOf(terms[1]) === 0 ? 0 : 1;
+      if (rank === 0) return 0;
+      best = 1;
+    }
+  }
+  return best;
 }
 
 /** The features of one entry, for the highlight, and their Lat/Lon bounds. */
 function lookupFeatures(m) {
-  const e = lookup.entries[m.index];
-  const L = layers[lookup.layerIndex];
+  const lk = lookups.get(m.layerIndex);
+  const e = lk.entries[m.index];
+  const L = layers[m.layerIndex];
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const features = [];
   for (const f of e.feats) {
@@ -744,7 +786,7 @@ function lookupFeatures(m) {
     }
   }
   self.postMessage({
-    type: 'lookupFeaturesResult', id: m.id, layerIndex: lookup.layerIndex, isLine: L.isLine, features,
+    type: 'lookupFeaturesResult', id: m.id, layerIndex: m.layerIndex, isLine: L.isLine, features,
     bounds: { minX, minY, maxX, maxY }, values: e.values,
   });
 }

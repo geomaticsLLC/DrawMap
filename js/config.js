@@ -10,9 +10,14 @@
 //   LAYERn_SYMBOL_SIZE_MM  Symbol size, or line width for LINE, in millimeters (default 1).
 //   LAYERn_SYMBOL_COLOR    Color name (RED, DarkGreen, PALE YELLOW ...), #RRGGBB, or R,G,B.
 //                          LAYERn_SYNBOL_COLOR is accepted too.  Default RED.
-//   LAYERn_LOOKUP_FIELDS   DBF fields for the Street lookup box, e.g. StreetName,LCity: the first
-//                          is searched; it and the others are listed for each match (one row per
-//                          different combination).  Only the first layer that has it is used.
+//   LAYERn_LOOKUP_FIELDS   DBF fields for a Find box on this layer, e.g. StreetName,LCity: they are
+//                          listed for each match (one row per different combination).  Each
+//                          layer that has it gets its own box.
+//   LAYERn_LOOKUP_SEARCH   The lookup fields searched, e.g. RD1,RD2 (default: the first one).
+//                          With two or more, "MAIN ST & ELM" finds one name in each field.
+//   LAYERn_LOOKUP_LABEL    The box's label (default: the first lookup field).
+//   LAYERn_LOOKUP_ORDER    Position of the box among the Find boxes, 1 = leftmost (default: the
+//                          layer number).
 //   MAP_BACKGROUND_COLOR   Map background color, written the same way.  Default WHITE.
 //   LOWER_LEFT_LAT_LON     One corner of the extract box: Lat,Lon in decimal degrees.
 //   UPPER_RIGHT_LAT_LON    The opposite corner.  If both are left out, the whole Shape files
@@ -25,7 +30,7 @@ export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'LINE']
 
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
   'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR'];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_LOOKUP_FIELDS)?$/i;
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -113,14 +118,29 @@ function readLayer(n, value, errors) {
   const key = `LAYER${n}`;
   const layer = {
     number: n, name: key, shapePath: value(key), symbolType: 'DOT', symbolTypeGiven: false,
-    symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [],
+    symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [], lookupSearch: [], lookupLabel: '', lookupOrder: n,
   };
-  const lf = value(`${key}_LOOKUP_FIELDS`);
-  if (lf.length > 0) {
-    layer.lookupFields = lf.split(/[,;]/).map((f) => f.trim()).filter((f) => f.length > 0);
-    if (layer.lookupFields.some((f) => !/^[A-Za-z0-9_]{1,11}$/.test(f))) {
-      errors.push(`${key}_LOOKUP_FIELDS must be DBF field names separated by commas (found "${lf}").`);
-      layer.lookupFields = [];
+  const fieldList = (k) => {
+    const s = value(`${key}${k}`);
+    if (s.length === 0) return [];
+    const names = s.split(/[,;]/).map((f) => f.trim()).filter((f) => f.length > 0);
+    if (names.some((f) => !/^[A-Za-z0-9_]{1,11}$/.test(f))) {
+      errors.push(`${key}${k} must be DBF field names separated by commas (found "${s}").`);
+      return [];
+    }
+    return names;
+  };
+  layer.lookupFields = fieldList('_LOOKUP_FIELDS');
+  if (layer.lookupFields.length > 0) {
+    layer.lookupSearch = fieldList('_LOOKUP_SEARCH');
+    if (layer.lookupSearch.length === 0) layer.lookupSearch = [layer.lookupFields[0]];
+    const missing = layer.lookupSearch.filter((s) => !layer.lookupFields.some((f) => f.toUpperCase() === s.toUpperCase()));
+    if (missing.length > 0) errors.push(`${key}_LOOKUP_SEARCH fields must also be in ${key}_LOOKUP_FIELDS (not there: ${missing.join(', ')}).`);
+    layer.lookupLabel = value(`${key}_LOOKUP_LABEL`) || layer.lookupFields[0];
+    const order = value(`${key}_LOOKUP_ORDER`);
+    if (order.length > 0) {
+      if (/^\d{1,3}$/.test(order)) layer.lookupOrder = +order;
+      else errors.push(`${key}_LOOKUP_ORDER must be a whole number (found "${order}").`);
     }
   }
   if (layer.shapePath.length === 0) {

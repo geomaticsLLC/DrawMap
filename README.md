@@ -57,12 +57,19 @@ draw the whole files).
 
 ### Find a name (LOOKUP_FIELDS)
 
-`LAYERn_LOOKUP_FIELDS=StreetName,LCity` adds a text box and a **Find** button to the toolbar
-(both versions). Type a name, or part of one, and press Enter. The first field is searched
-(case ignored; names that start with the text are listed first). One match zooms straight to
-it; several open a list showing every field named and the number of segments, to pick from.
-The features found are highlighted in yellow until Esc or the next Find. The index is built
-from the .DBF file at the first Find. Only the first layer with this setting is used.
+`LAYERn_LOOKUP_FIELDS=StreetName,LCity` adds a text box and a **Find** button to the top
+toolbar row (both versions); every layer with this setting gets its own box. Type a name, or
+part of one, and press Enter. Case is ignored and names that start with the text are listed
+first. One match zooms straight to it; several open a list showing every field named and the
+number of features. Click a row to zoom to it. The features found are highlighted in yellow
+until Esc or the next Find. Each index is built from its .DBF file at its first Find.
+
+| Setting | Meaning |
+|---|---|
+| `LAYERn_LOOKUP_FIELDS` | Fields listed for each match, e.g. `RD1,RD2,TOWN`. |
+| `LAYERn_LOOKUP_SEARCH` | Which of them are searched, e.g. `RD1,RD2` (default: the first). With two or more, `MAIN ST & ELM ST` finds where the two roads meet. |
+| `LAYERn_LOOKUP_LABEL` | The box's label, e.g. `Intersection Rd1 Rd2` (default: the first field). |
+| `LAYERn_LOOKUP_ORDER` | The box's position, 1 = leftmost (default: the layer number). |
 
 ## Publishing on GitHub Pages
 

@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=16';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=16';
-import { geodeticDistance } from './geo.js?v=16';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=17';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=17';
+import { geodeticDistance } from './geo.js?v=17';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -34,14 +34,14 @@ const ui = {
   full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'), drag: $('btnDrag'),
   prev: $('btnPrev'), next: $('btnNext'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
-  lookupGroup: $('lookupGroup'), lookupLabel: $('lookupLabel'), lookupBox: $('lookupBox'), lookupBtn: $('btnLookup'),
+  lookupGroup: $('lookupGroup'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=16', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=17', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -90,7 +90,7 @@ let renderBusy = false, renderingView = null, failedView = null;
 let idMode = false, idBusy = false;
 let measureMode = false, measurePoints = [], measureTotalFeet = 0;
 let dragMode = false;
-let lookupLayer = -1, lookupBuilt = null;                 // Layer with LOOKUP_FIELDS; Promise of the index.
+let lookups = [];                                         // Find boxes: [{layerIndex, label, fields, search, built, box}].
 let found = null;                                         // Features found with the lookup box (highlighted).
 let loadStatus = '';                                      // Status bar text after loading.
 let zoomWindowMode = false, zoomCornerSet = false, zoomCorner = null, zoomMouse = { x: 0, y: 0 };
@@ -208,9 +208,9 @@ function resetMap() {
   data = null;
   highlight = null;
   found = null;
-  lookupLayer = -1;
-  lookupBuilt = null;
+  lookups = [];
   ui.lookupGroup.hidden = true;
+  ui.lookupGroup.replaceChildren();
   if (mapImage) mapImage.close();
   mapImage = null;
   mapImageView = null;
@@ -552,60 +552,84 @@ function drawFound() {
   }
 }
 
-// ---- Lookup box (LAYERn_LOOKUP_FIELDS) ----
-/** After loading: show the lookup box if a layer has LOOKUP_FIELDS (the index is built on first use). */
+// ---- Find boxes (LAYERn_LOOKUP_FIELDS) ----
+/** After loading: one Find box per layer with LOOKUP_FIELDS, in LOOKUP_ORDER (indexes are built on first use). */
 function setupLookup() {
-  lookupLayer = cfg.layers.findIndex((lc) => lc.lookupFields.length > 0);
-  lookupBuilt = null;
   found = null;
-  ui.lookupGroup.hidden = lookupLayer < 0;
-  if (lookupLayer < 0) return;
-  ui.lookupLabel.textContent = cfg.layers[lookupLayer].lookupFields[0] + ':';
-  ui.lookupBox.disabled = false;
-  ui.lookupBtn.disabled = false;
+  ui.lookupGroup.replaceChildren();
+  lookups = cfg.layers
+    .map((lc, layerIndex) => ({ lc, layerIndex }))
+    .filter((x) => x.lc.lookupFields.length > 0)
+    .sort((a, b) => a.lc.lookupOrder - b.lc.lookupOrder || a.layerIndex - b.layerIndex)
+    .map(({ lc, layerIndex }) => ({
+      layerIndex, label: lc.lookupLabel, fields: lc.lookupFields, search: lc.lookupSearch, built: null, box: null,
+    }));
+  lookups.forEach((lk, k) => {
+    if (k > 0) ui.lookupGroup.append(Object.assign(document.createElement('span'), { className: 'sep' }));
+    const id = `lookupBox${k}`;
+    const label = Object.assign(document.createElement('label'), { htmlFor: id, textContent: lk.label + ':' });
+    const box = Object.assign(document.createElement('input'), {
+      id, type: 'search', size: 16, autocomplete: 'off',
+      placeholder: lk.search.length > 1 ? 'a name, or NAME & NAME' : 'type a name, press Enter',
+      title: lk.search.length > 1
+        ? `Searches ${lk.search.join(' and ')}.  Type one name, or two separated by & for where they meet.`
+        : `Searches ${lk.search[0]}.  Type a name (or part of one) and press Enter.`,
+    });
+    const btn = Object.assign(document.createElement('button'), {
+      textContent: 'Find', title: 'List the matches and zoom to the one picked',
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runLookup(lk); }
+      e.stopPropagation();                  // Typing here is not a map shortcut (Esc clears the box).
+    });
+    btn.onclick = () => runLookup(lk);
+    lk.box = box;
+    ui.lookupGroup.append(label, box, btn);
+  });
+  ui.lookupGroup.hidden = lookups.length === 0;
 }
 
-function ensureLookup() {
-  if (!lookupBuilt) {
-    const lc = cfg.layers[lookupLayer];
-    setStatus(`Building the ${lc.lookupFields[0]} lookup index (reading ${lc.displayName}'s .DBF file)...`);
+function ensureLookup(lk) {
+  if (!lk.built) {
+    const lc = cfg.layers[lk.layerIndex];
+    setStatus(`Building the ${lk.label} lookup index (reading ${lc.displayName}'s .DBF file)...`);
     ui.progress.value = 0;
     ui.progress.hidden = false;
-    lookupBuilt = request('lookupBuild', { layerIndex: lookupLayer, fields: lc.lookupFields }).finally(() => {
+    lk.built = request('lookupBuild', { layerIndex: lk.layerIndex, fields: lk.fields, searchFields: lk.search }).finally(() => {
       ui.progress.hidden = true;
       setStatus(loadStatus);
     });
-    lookupBuilt.catch(() => { lookupBuilt = null; });   // Try again on the next Find.
+    lk.built.catch(() => { lk.built = null; });         // Try again on the next Find.
   }
-  return lookupBuilt;
+  return lk.built;
 }
 
-async function runLookup() {
-  const text = ui.lookupBox.value.trim();
-  if (!data || lookupLayer < 0 || text.length === 0) return;
+async function runLookup(lk) {
+  const text = lk.box.value.trim();
+  if (!data || text.length === 0) return;
   let res;
   try {
-    await ensureLookup();
-    res = await request('lookupFind', { text });
+    await ensureLookup(lk);
+    res = await request('lookupFind', { layerIndex: lk.layerIndex, text });
   } catch (err) {
     showMessage('Find', err.message);
     return;
   }
   if (res.rows.length === 0) {
-    showMessage('Find', `No ${res.fields[0]} contains "${text}".`);
+    showMessage('Find', `No ${res.searchFields.join(' or ')} contains "${text}".`);
   } else if (res.rows.length === 1) {
-    await zoomToEntry(res.rows[0].index);
+    await zoomToEntry(lk, res.rows[0].index);
   } else {
-    const index = await chooseEntry(res, text);
-    if (index !== null) await zoomToEntry(index);
+    const index = await chooseEntry(lk, res, text);
+    if (index !== null) await zoomToEntry(lk, index);
   }
 }
 
 /** The pick list: one row per different combination of the lookup fields.  Resolves to the entry or null. */
-function chooseEntry(res, text) {
+function chooseEntry(lk, res, text) {
   const dlg = $('lookupDlg'), table = $('lookupTable');
-  const isLine = data.layers[lookupLayer].isLine;
-  $('lookupTitle').textContent = `${res.total.toLocaleString()} matches for "${text}"`;
+  const isLine = data.layers[lk.layerIndex].isLine;
+  $('lookupTitle').textContent = `${lk.label}: ${res.total.toLocaleString()} matches for "${text}"`;
   const head = table.tHead.rows[0];
   head.innerHTML = '';
   for (const f of res.fields) head.insertCell().outerHTML = `<th>${f.replace(/[<>&]/g, '')}</th>`;
@@ -625,12 +649,11 @@ function chooseEntry(res, text) {
     const n = tr.insertCell();
     n.textContent = r.count.toLocaleString();
     n.className = 'num';
-    tr.onclick = () => select(i);
-    tr.ondblclick = () => { select(i); dlg.close('ok'); };
+    tr.onclick = () => { select(i); dlg.close('ok'); };   // A click zooms to that entry.
   });
-  $('lookupNote').textContent = res.total > res.rows.length
-    ? `Showing the first ${res.rows.length.toLocaleString()} of ${res.total.toLocaleString()}.  Type more of the name to narrow the list.`
-    : 'Double-click a row, or pick one and click Zoom To.';
+  $('lookupNote').textContent = (res.total > res.rows.length
+    ? `Showing the first ${res.rows.length.toLocaleString()} of ${res.total.toLocaleString()}.  Type more of the name to narrow the list.  `
+    : '') + 'Click a row to zoom to it.';
   select(0);
   return new Promise((resolve) => {
     dlg.onkeydown = (e) => {
@@ -644,12 +667,11 @@ function chooseEntry(res, text) {
     $('lookupOk').focus();
   });
 }
-
 /** Zoom to the features of a lookup entry and highlight them until Esc or the next Find. */
-async function zoomToEntry(index) {
+async function zoomToEntry(lk, index) {
   let r;
   try {
-    r = await request('lookupFeatures', { index });
+    r = await request('lookupFeatures', { layerIndex: lk.layerIndex, index });
   } catch (err) {
     showMessage('Find', err.message);
     return;
@@ -1154,11 +1176,6 @@ ui.zoomWindow.onclick = () => { if (data) setZoomWindowMode(!zoomWindowMode); };
 ui.drag.onclick = () => { if (data) setDragMode(!dragMode); };
 ui.prev.onclick = () => stepView(-1);
 ui.next.onclick = () => stepView(1);
-ui.lookupBtn.onclick = runLookup;
-ui.lookupBox.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { e.preventDefault(); runLookup(); }
-  e.stopPropagation();                  // Typing here is not a map shortcut (Esc clears the box).
-});
 for (const b of ui.pans) {
   const [dx, dy] = b.dataset.pan.split(',').map(Number);
   b.onclick = () => pan(dx, dy);
@@ -1220,7 +1237,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=16');
+    const m = await import('./testhooks.js?v=17');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }
