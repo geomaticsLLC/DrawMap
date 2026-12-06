@@ -45,7 +45,8 @@ body {
 #toolbar .spring { flex: 1; }
 #toolbar .tbrow[hidden] { display: none; }
 #lookupGroup { gap: 4px; }
-#lookupGroup input { font: inherit; padding: 2px 4px; }
+#lookupGroup input { font: inherit; padding: 2px 4px; box-sizing: border-box; width: 125px; }
+#lookupGroup input.wide { width: 250px; }
 
 /* Map */
 #mapArea {

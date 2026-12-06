@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=19';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=19';
-import { geodeticDistance } from './geo.js?v=19';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=22';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=22';
+import { geodeticDistance } from './geo.js?v=22';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -41,7 +41,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=19', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=22', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -569,7 +569,7 @@ function setupLookup() {
     const id = `lookupBox${k}`;
     const label = Object.assign(document.createElement('label'), { htmlFor: id, textContent: lk.label + ':' });
     const box = Object.assign(document.createElement('input'), {
-      id, type: 'search', size: 16, autocomplete: 'off',
+      id, type: 'search', autocomplete: 'off', className: lk.search.length > 1 ? 'wide' : '',   // NAME & NAME needs room
       placeholder: lk.search.length > 1 ? 'a name, or NAME & NAME' : 'type a name, press Enter',
       title: lk.search.length > 1
         ? `Searches ${lk.search.join(' and ')}.  Type one name, or two separated by & for where they meet.`
@@ -1237,7 +1237,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=19');
+    const m = await import('./testhooks.js?v=22');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }
