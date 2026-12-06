@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=18';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=19';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -656,7 +656,7 @@ async function readDbfHeader(src, cpgDesc) {
 // of values is one entry, with the features that have it.  The LOOKUP_SEARCH fields (a subset of
 // the lookup fields) are the ones searched.  Only loaded features (inside the search box) count.
 const lookups = new Map();  // layerIndex -> {fields: [names], entries: [{values, search: [upper], sortKey, feats}]}
-const LOOKUP_MAX_ROWS = 500;
+const LOOKUP_MAX_ROWS = 2500;
 
 async function lookupBuild(m) {
   const t0 = performance.now();
