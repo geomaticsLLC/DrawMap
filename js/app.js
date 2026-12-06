@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=13';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=13';
-import { geodeticDistance } from './geo.js?v=13';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=14';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=14';
+import { geodeticDistance } from './geo.js?v=14';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -32,6 +32,7 @@ const canvas = $('map');
 const ctx = canvas.getContext('2d');
 const ui = {
   full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'), drag: $('btnDrag'),
+  prev: $('btnPrev'), next: $('btnNext'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
   lookupGroup: $('lookupGroup'), lookupLabel: $('lookupLabel'), lookupBox: $('lookupBox'), lookupBtn: $('btnLookup'),
   pans: [...document.querySelectorAll('[data-pan]')],
@@ -40,7 +41,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=13', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=14', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -75,6 +76,11 @@ let data = null;            // {searchBox, layers: [{isLine, featureCount, ...}]
 let background = [255, 255, 255];
 let zoomFactor = 1;
 let centerLon = 0, centerLat = 0;
+// <Prev / Next>: every view shown (zoom, window, wheel, pan, drag, Full Extent, Find) is kept;
+// <Prev steps back through them and Next> forward again.  A new view after <Prev drops the
+// views ahead of it, as a browser's Back/Forward do.
+const MAX_VIEWS = 100;
+let viewHistory = [], viewIndex = -1, navigating = false;
 let cosLat = 1, mapScale = 0, offsetX = 0, offsetY = 0;     // screenX = offsetX + (lon - box.minX) * cosLat * mapScale
 let dpr = 1, W = 0, H = 0;                                // Device pixel ratio and map size (device pixels).
 
@@ -209,6 +215,8 @@ function resetMap() {
   mapImage = null;
   mapImageView = null;
   failedView = null;
+  viewHistory = [];
+  viewIndex = -1;
   setZoom(1);
 }
 
@@ -245,7 +253,38 @@ function pan(dx, dy) {
   if (!data || mapScale <= 0) return;
   centerLon += dx * PAN_FRACTION * W / (cosLat * mapScale);
   centerLat += dy * PAN_FRACTION * H / mapScale;
+  recordView();
   invalidate();
+}
+
+/** Add the current view to the <Prev/Next> list (unless it is the view already there). */
+function recordView() {
+  if (!data || navigating) return;
+  const cur = viewHistory[viewIndex];
+  if (cur && cur.zoom === zoomFactor && cur.lon === centerLon && cur.lat === centerLat) return;
+  viewHistory.splice(viewIndex + 1);
+  viewHistory.push({ zoom: zoomFactor, lon: centerLon, lat: centerLat });
+  if (viewHistory.length > MAX_VIEWS) viewHistory.shift();
+  viewIndex = viewHistory.length - 1;
+  updateHistoryButtons();
+}
+
+function updateHistoryButtons() {
+  ui.prev.disabled = !(data && viewIndex > 0);
+  ui.next.disabled = !(data && viewIndex < viewHistory.length - 1);
+}
+
+/** <Prev (step -1) or Next> (step +1). */
+function stepView(step) {
+  const i = viewIndex + step;
+  if (!data || i < 0 || i >= viewHistory.length) return;
+  viewIndex = i;
+  const v = viewHistory[i];
+  centerLon = v.lon;
+  centerLat = v.lat;
+  navigating = true;
+  setZoom(v.zoom);
+  navigating = false;
 }
 
 function setZoom(z) {
@@ -254,6 +293,8 @@ function setZoom(z) {
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
   for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.measure, ...ui.pans]) b.disabled = !loaded;
+  recordView();
+  updateHistoryButtons();
   ui.zoomLabel.textContent = !loaded ? '' : zoomFactor >= 1
     ? `Zoom: ${Math.round(zoomFactor).toLocaleString()}x`
     : `Zoom: 1/${Math.round(1 / zoomFactor).toLocaleString()}x`;
@@ -1061,6 +1102,7 @@ function endDrag() {
   if (d.x !== 0 || d.y !== 0) {
     centerLon -= d.x / (cosLat * mapScale);
     centerLat += d.y / mapScale;
+    recordView();
   }
   invalidate();
 }
@@ -1101,6 +1143,8 @@ ui.zoomIn.onclick = () => setZoom(zoomFactor * 2);
 ui.zoomOut.onclick = () => setZoom(zoomFactor / 2);
 ui.zoomWindow.onclick = () => { if (data) setZoomWindowMode(!zoomWindowMode); };
 ui.drag.onclick = () => { if (data) setDragMode(!dragMode); };
+ui.prev.onclick = () => stepView(-1);
+ui.next.onclick = () => stepView(1);
 ui.lookupBtn.onclick = runLookup;
 ui.lookupBox.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); runLookup(); }
@@ -1167,7 +1211,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=13');
+    const m = await import('./testhooks.js?v=14');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }
