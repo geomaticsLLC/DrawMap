@@ -35,8 +35,6 @@ body {
 #toolbar button:disabled { color: #a0a0a0; cursor: default; }
 #toolbar button.toggle[aria-pressed="true"] { background: #cce4f7; border-color: #3b84d6; }
 #toolbar button.id { font-weight: bold; }
-#toolbar button.id:not(:disabled) { background: #d3d3d3; }
-#toolbar button.id[aria-pressed="true"] { background: #cce4f7; border-color: #3b84d6; }
 #toolbar .sep { width: 1px; height: 18px; background: #c8c8c8; margin: 0 3px; }
 #toolbar .spring { flex: 1; }
 #zoomLabel { padding: 0 6px; }
