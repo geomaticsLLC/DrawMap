@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrawMap</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffcc'/%3E%3Cpath d='M1 12 L6 6 L10 9 L15 3' stroke='gray' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='6' cy='6' r='1.6' fill='red'/%3E%3Ccircle cx='10' cy='9' r='1.6' fill='red'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/app.css?v=14">
+  <link rel="stylesheet" href="css/app.css?v=15">
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Map tools">
@@ -27,26 +27,23 @@
     <span class="sep"></span>
     <button id="btnPrev" title="Show the previous map view again" disabled>&lt;Prev</button>
     <button id="btnNext" title="Go forward again to the view shown before &lt;Prev" disabled>Next&gt;</button>
-    <span class="spring"></span>
-    <button id="btnOpen" title="Open the folder with DrawMap_LinesAndPoints.cfg and the Shape files">Open Folder&hellip;</button>
-   </div>
-   <div class="tbrow">
+    <span class="sep"></span>
     <button id="btnId" class="toggle id" aria-pressed="false" title="Identify: then click near a symbol to see its DBF record" disabled>ID</button>
     <span class="sep"></span>
     <button id="btnMeasure" class="toggle" aria-pressed="false" title="Measure distances: left-click points, right-click to finish" disabled>Measure Dist</button>
-    <span class="sep"></span>
-    <span id="lookupGroup" hidden>
-      <label id="lookupLabel" for="lookupBox">Street:</label>
-      <input id="lookupBox" type="search" size="16" placeholder="type a name, press Enter" autocomplete="off" disabled>
-      <button id="btnLookup" title="List the matching names and zoom to the one picked" disabled>Find</button>
-      <span class="sep"></span>
-    </span>
-    <span id="zoomLabel"></span>
+    <span class="spring"></span>
+    <button id="btnOpen" title="Open the folder with DrawMap_LinesAndPoints.cfg and the Shape files">Open Folder&hellip;</button>
+   </div>
+   <div class="tbrow" id="lookupGroup" hidden>
+    <label id="lookupLabel" for="lookupBox">Street:</label>
+    <input id="lookupBox" type="search" size="16" placeholder="type a name, press Enter" autocomplete="off" disabled>
+    <button id="btnLookup" title="List the matching names and zoom to the one picked" disabled>Find</button>
    </div>
   </div>
 
   <div id="mapArea">
     <canvas id="map" tabindex="0" aria-label="Map"></canvas>
+    <div id="zoomLabel" aria-live="polite" title="Map scale: 1x shows the whole map frame"></div>
     <div id="prompt" hidden></div>
     <textarea id="measureBox" readonly hidden tabindex="-1"></textarea>
 
@@ -109,6 +106,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=14"></script>
+  <script type="module" src="js/app.js?v=15"></script>
 </body>
 </html>

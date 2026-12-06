@@ -43,10 +43,9 @@ body {
 #toolbar button.id { font-weight: bold; }
 #toolbar .sep { width: 1px; height: 18px; background: #c8c8c8; margin: 0 3px; }
 #toolbar .spring { flex: 1; }
-#lookupGroup:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; }
+#toolbar .tbrow[hidden] { display: none; }
+#lookupGroup { gap: 4px; }
 #lookupBox { font: inherit; padding: 2px 4px; }
-#zoomLabel { padding: 0 6px; }
-#zoomLabel:not(:empty) { background: #ffd700; border-radius: 3px; padding: 2px 8px; }
 
 /* Map */
 #mapArea {
@@ -64,6 +63,18 @@ body {
   outline: none;
   touch-action: none;
 }
+/* Zoom scale: a box at the lower right corner of the map, always visible. */
+#zoomLabel {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  background: #ffd700;
+  border: 1px solid #8a7400;
+  padding: 2px 8px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#zoomLabel:empty { display: none; }
 #map.cross { cursor: crosshair; }
 #map.move { cursor: move; }
 #map.grab { cursor: grab; }
