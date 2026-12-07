@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=30';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=30';
-import { geodeticDistance } from './geo.js?v=30';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=32';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=32';
+import { geodeticDistance } from './geo.js?v=32';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -34,6 +34,7 @@ const ui = {
   full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'), drag: $('btnDrag'),
   prev: $('btnPrev'), next: $('btnNext'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
+  bookmarks: $('btnBookmarks'), bmMenu: $('bmMenu'),
   lookupGroup: $('lookupGroup'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
@@ -41,7 +42,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=30', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=32', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -94,6 +95,7 @@ let lookups = [];                                         // Find boxes: [{layer
 let found = null;                                         // Features found with the lookup box (highlighted).
 let loadStatus = '';                                      // Status bar text after loading.
 let zoomWindowMode = false, zoomCornerSet = false, zoomCorner = null, zoomMouse = { x: 0, y: 0 };
+let bookmarkKey = '';                 // localStorage key of the open data folder's bookmarks (see Bookmarks).
 let highlight = null, highlightTimer = 0;
 let dragging = false, dragStart = { x: 0, y: 0 }, dragOffset = { x: 0, y: 0 }, dragMoved = false, lastDragMoved = false;
 let wheelDelta = 0;
@@ -159,6 +161,7 @@ async function openFolder(folder) {
     return;
   }
   document.title = 'DrawMap';
+  bookmarkKey = 'drawmap.bookmarks:' + folder.name;   // Each data folder keeps its own bookmarks.
   await loadLayers(c);
 }
 
@@ -292,7 +295,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.measure, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.measure, ui.bookmarks, ...ui.pans]) b.disabled = !loaded;
   recordView();
   updateHistoryButtons();
   ui.zoomLabel.textContent = !loaded ? '' : zoomFactor >= 1
@@ -1168,7 +1171,8 @@ canvas.addEventListener('wheel', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
-  if (idMode) setIdMode(false);
+  if (!ui.bmMenu.hidden) closeBookmarkMenu();
+  else if (idMode) setIdMode(false);
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
   else if (dragMode) setDragMode(false);
@@ -1199,6 +1203,118 @@ $('toolbar').addEventListener('click', (e) => {
   if (b !== ui.id && idMode) setIdMode(false);
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
+});
+
+// ---- Bookmarks ----
+// Map views the user chose to save under a name.  Each is the visible map area in Lat/Lon, kept in
+// this browser's local storage (one list per data folder) so they last from one visit to the next.
+
+function loadBookmarks() {
+  try {
+    const list = JSON.parse(localStorage.getItem(bookmarkKey) || '[]');
+    return Array.isArray(list) ? list.filter((b) => b && typeof b.name === 'string' &&
+      [b.minLon, b.minLat, b.maxLon, b.maxLat].every(Number.isFinite) && b.maxLon > b.minLon && b.maxLat > b.minLat) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBookmarks(list) {
+  try {
+    localStorage.setItem(bookmarkKey, JSON.stringify(list));
+    return true;
+  } catch (err) {
+    showMessage('Bookmarks', 'The bookmarks could not be saved in this browser: ' + err.message);
+    return false;
+  }
+}
+
+function closeBookmarkMenu() {
+  ui.bmMenu.hidden = true;
+  ui.bookmarks.setAttribute('aria-expanded', 'false');
+}
+
+/** The Bookmarks list: New..., then the saved names A-Z (click to zoom; x deletes, after a second click). */
+function openBookmarkMenu() {
+  const menu = ui.bmMenu;
+  menu.textContent = '';
+  const add = (tag, props) => menu.appendChild(Object.assign(document.createElement(tag), props));
+  add('button', { className: 'bmNew', type: 'button', textContent: 'New…', title: 'Save the map view now on the screen under a name',
+    onclick: () => { closeBookmarkMenu(); newBookmark(); } });
+  add('hr', {});
+  const list = loadBookmarks().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  if (list.length === 0) add('div', { className: 'bmEmpty', textContent: '(no bookmarks saved yet)' });
+  for (const bm of list) {
+    const row = add('div', { className: 'bmRow' });
+    row.append(
+      Object.assign(document.createElement('button'), { className: 'bmName', type: 'button', textContent: bm.name, title: 'Zoom to this view',
+        onclick: () => { closeBookmarkMenu(); zoomToBookmark(bm); } }),
+      Object.assign(document.createElement('button'), { className: 'bmDel', type: 'button', textContent: '✕', title: 'Delete this bookmark',
+        onclick: (e) => {
+          const del = e.currentTarget;
+          if (!del.classList.contains('confirm')) {           // First click: ask.
+            del.classList.add('confirm');
+            del.textContent = 'Delete?';
+            return;
+          }
+          if (saveBookmarks(loadBookmarks().filter((b) => b.name !== bm.name))) setStatus(`Bookmark "${bm.name}" deleted.`);
+          openBookmarkMenu();
+        } }));
+  }
+  menu.hidden = false;
+  ui.bookmarks.setAttribute('aria-expanded', 'true');
+}
+
+function newBookmark() {
+  if (!data || mapScale <= 0) return;
+  const dlg = $('bmDlg'), input = $('bmName'), note = $('bmNote'), save = $('bmSave');
+  input.value = '';
+  note.textContent = '';
+  save.textContent = 'Save';
+  let replaceName = null;               // Set once the user has been told the name is taken.
+  input.oninput = () => { replaceName = null; note.textContent = ''; save.textContent = 'Save'; };
+  save.onclick = (e) => {
+    const name = input.value.trim();
+    if (!name) { e.preventDefault(); note.textContent = 'Type a name.'; return; }
+    const taken = loadBookmarks().find((b) => b.name.toUpperCase() === name.toUpperCase());
+    if (taken && replaceName !== taken.name) {
+      e.preventDefault();
+      replaceName = taken.name;
+      note.textContent = `There is already a bookmark "${taken.name}". Click Replace to save this view in its place.`;
+      save.textContent = 'Replace';
+    }
+  };
+  dlg.onclose = () => {
+    if (dlg.returnValue !== 'ok') return;
+    const name = input.value.trim();
+    if (!name) return;
+    computeTransform(W, H);
+    const a = screenToLatLon({ x: 0, y: 0 }), c = screenToLatLon({ x: W, y: H });
+    const list = loadBookmarks().filter((b) => b.name.toUpperCase() !== name.toUpperCase());
+    list.push({ name, minLon: Math.min(a.lon, c.lon), minLat: Math.min(a.lat, c.lat), maxLon: Math.max(a.lon, c.lon), maxLat: Math.max(a.lat, c.lat) });
+    if (saveBookmarks(list)) setStatus(`Bookmark "${name}" saved.`);
+  };
+  $('bmCancel').onclick = () => dlg.close('cancel');   // Not a submit button, so Enter saves.
+  dlg.returnValue = '';
+  dlg.showModal();
+  input.focus();
+}
+
+/** Show the bookmark's area, as large as it fits in the map. */
+function zoomToBookmark(bm) {
+  if (!data) return;
+  computeTransform(W, H);
+  const w = (bm.maxLon - bm.minLon) * cosLat * mapScale, h = (bm.maxLat - bm.minLat) * mapScale;   // Its size now, in pixels.
+  if (!(w > 0 && h > 0)) return;
+  centerLon = (bm.minLon + bm.maxLon) / 2;
+  centerLat = (bm.minLat + bm.maxLat) / 2;
+  setZoom(zoomFactor * Math.min(W / w, H / h));
+  setStatus(`Bookmark "${bm.name}"`);
+}
+
+ui.bookmarks.onclick = () => { if (!data) return; if (ui.bmMenu.hidden) openBookmarkMenu(); else closeBookmarkMenu(); };
+document.addEventListener('pointerdown', (e) => {
+  if (!ui.bmMenu.hidden && !e.target.closest('.bmWrap')) closeBookmarkMenu();
 });
 
 async function chooseFolder() {
@@ -1246,7 +1362,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=30');
+    const m = await import('./testhooks.js?v=32');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }

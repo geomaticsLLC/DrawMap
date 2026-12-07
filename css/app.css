@@ -44,6 +44,25 @@ body {
 #toolbar .sep { width: 1px; height: 18px; background: #c8c8c8; margin: 0 3px; }
 #toolbar .spring { flex: 1; }
 #toolbar .tbrow[hidden] { display: none; }
+/* Bookmarks drop-down */
+.bmWrap { position: relative; display: inline-block; }
+#bmMenu {
+  position: absolute; top: 100%; left: 0; z-index: 50;
+  min-width: 220px; max-height: 60vh; overflow-y: auto;
+  background: #fff; border: 1px solid #a0a0a0; box-shadow: 2px 3px 8px rgba(0,0,0,0.25);
+  padding: 3px 0;
+}
+#bmMenu[hidden] { display: none; }
+#bmMenu .bmRow { display: flex; align-items: center; }
+#toolbar #bmMenu button { text-align: left; border-radius: 0; }
+#toolbar #bmMenu .bmName { flex: 1; padding: 4px 10px; }
+#toolbar #bmMenu .bmNew { width: 100%; padding: 4px 10px; font-weight: bold; }
+#toolbar #bmMenu .bmDel { padding: 4px 8px; color: #888; }
+#toolbar #bmMenu .bmDel:hover { color: #c00; }
+#toolbar #bmMenu .bmDel.confirm { color: #c00; font-weight: bold; }
+#bmMenu .bmEmpty { padding: 4px 10px; color: #888; }
+#bmMenu hr { border: 0; border-top: 1px solid #ddd; margin: 3px 0; }
+#bmName { font: inherit; width: min(300px, 70vw); box-sizing: border-box; padding: 3px 5px; }
 #lookupGroup { gap: 4px; }
 #lookupGroup input { font: inherit; padding: 2px 4px; box-sizing: border-box; width: 125px; }
 #lookupGroup input.wide { width: 250px; }

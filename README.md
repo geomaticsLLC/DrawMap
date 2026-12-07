@@ -73,6 +73,21 @@ LAYER3_FILL_OPACITY=40
 A fill hides the layers drawn under it. Lower layer numbers are drawn on top, so a filled
 layer is usually the last one.
 
+### Bookmarks (saved map views)
+
+Use the **Bookmarks ▾** button on the toolbar to save a map view under a name and go back to it later. Both versions have it.
+
+- **New…** saves the map view now on the screen. Type a name and press Enter. If that name is already in use (capital letters don't count), DrawMap asks before replacing the old view.
+- Click a name in the list to zoom to that view. You can go back with **&lt;Prev**.
+- To delete a bookmark, use the **✕** next to its name, then click **Delete?** (web). In Windows, use **Delete ▸ name** and answer Yes.
+
+Bookmarks are kept between sessions:
+
+| Version | Where bookmarks are kept |
+|---|---|
+| Windows | `DrawMap_Bookmarks.txt` in `WORKING_FOLDER`, or in the program's folder if `WORKING_FOLDER` is not set. It is a plain text file with one bookmark per line: the name, then the lower-left and upper-right corners in longitude and latitude, separated by tabs. |
+| Web | This browser's local storage. Each data folder has its own list. Another browser or computer has its own bookmarks. Clearing the browser's site data deletes them. |
+
 ### Find a name (LOOKUP_FIELDS)
 
 `LAYERn_LOOKUP_FIELDS=StreetName,LCity` adds a text box and a **Find** button to the top
