@@ -1,8 +1,28 @@
 [
     {
+        "name":  "Building_Footprints.dbf",
+        "kind":  "file",
+        "size":  5034594
+    },
+    {
+        "name":  "Building_Footprints.prj",
+        "kind":  "file",
+        "size":  425
+    },
+    {
+        "name":  "Building_Footprints.shp",
+        "kind":  "file",
+        "size":  1925220
+    },
+    {
+        "name":  "Building_Footprints.shx",
+        "kind":  "file",
+        "size":  81956
+    },
+    {
         "name":  "DrawMap_LinesAndPoints.txt",
         "kind":  "file",
-        "size":  560
+        "size":  1223
     },
     {
         "name":  "ME_E911ROADS.DBF",
@@ -63,5 +83,45 @@
         "name":  "ME_Towns.shx",
         "kind":  "file",
         "size":  7492
+    },
+    {
+        "name":  "Parcel_Map-Block-Lot_ID.dbf",
+        "kind":  "file",
+        "size":  2422676
+    },
+    {
+        "name":  "Parcel_Map-Block-Lot_ID.prj",
+        "kind":  "file",
+        "size":  425
+    },
+    {
+        "name":  "Parcel_Map-Block-Lot_ID.shp",
+        "kind":  "file",
+        "size":  240592
+    },
+    {
+        "name":  "Parcel_Map-Block-Lot_ID.shx",
+        "kind":  "file",
+        "size":  68812
+    },
+    {
+        "name":  "Parcels.dbf",
+        "kind":  "file",
+        "size":  6330169
+    },
+    {
+        "name":  "Parcels.prj",
+        "kind":  "file",
+        "size":  425
+    },
+    {
+        "name":  "Parcels.shp",
+        "kind":  "file",
+        "size":  1968376
+    },
+    {
+        "name":  "Parcels.shx",
+        "kind":  "file",
+        "size":  64108
     }
 ]
