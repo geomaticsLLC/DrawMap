@@ -63,7 +63,8 @@ body {
 #bmMenu .bmEmpty { padding: 4px 10px; color: #888; }
 #bmMenu hr { border: 0; border-top: 1px solid #ddd; margin: 3px 0; }
 #bmName { font: inherit; width: min(300px, 70vw); box-sizing: border-box; padding: 3px 5px; }
-#lookupGroup { gap: 4px; }
+#lookupGroup { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#lookupGroup[hidden], #toolbar .sep[hidden] { display: none; }
 #lookupGroup input { font: inherit; padding: 2px 4px; box-sizing: border-box; width: 125px; }
 #lookupGroup input.wide { width: 250px; }
 

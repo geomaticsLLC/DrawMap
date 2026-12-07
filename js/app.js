@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=32';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=32';
-import { geodeticDistance } from './geo.js?v=32';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=33';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=33';
+import { geodeticDistance } from './geo.js?v=33';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -35,14 +35,14 @@ const ui = {
   prev: $('btnPrev'), next: $('btnNext'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
   bookmarks: $('btnBookmarks'), bmMenu: $('bmMenu'),
-  lookupGroup: $('lookupGroup'),
+  lookupGroup: $('lookupGroup'), topRow: $('topRow'), bmSep: $('bmSep'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=32', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=33', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -213,6 +213,7 @@ function resetMap() {
   found = null;
   lookups = [];
   ui.lookupGroup.hidden = true;
+  ui.topRow.hidden = true;
   ui.lookupGroup.replaceChildren();
   if (mapImage) mapImage.close();
   mapImage = null;
@@ -590,6 +591,8 @@ function setupLookup() {
     ui.lookupGroup.append(label, box, btn);
   });
   ui.lookupGroup.hidden = lookups.length === 0;
+  ui.bmSep.hidden = lookups.length === 0;
+  ui.topRow.hidden = false;           // Bookmarks is always on the upper row.
 }
 
 function ensureLookup(lk) {
@@ -1362,7 +1365,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=32');
+    const m = await import('./testhooks.js?v=33');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }

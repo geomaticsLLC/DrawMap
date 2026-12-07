@@ -5,11 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrawMap</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffcc'/%3E%3Cpath d='M1 12 L6 6 L10 9 L15 3' stroke='gray' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='6' cy='6' r='1.6' fill='red'/%3E%3Ccircle cx='10' cy='9' r='1.6' fill='red'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/app.css?v=32">
+  <link rel="stylesheet" href="css/app.css?v=33">
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Map tools">
-   <div class="tbrow" id="lookupGroup" hidden><!-- One Find box per layer with LOOKUP_FIELDS (app.js). --></div>
+   <div class="tbrow" id="topRow" hidden>
+    <span id="lookupGroup" hidden><!-- One Find box per layer with LOOKUP_FIELDS (app.js). --></span>
+    <span class="sep" id="bmSep" hidden></span>
+    <span class="bmWrap">
+      <button id="btnBookmarks" aria-haspopup="menu" aria-expanded="false" title="Saved map views: pick one to zoom to it, or New&hellip; to save this view" disabled>Bookmarks &#9662;</button>
+      <div id="bmMenu" role="menu" hidden><!-- Filled by app.js. --></div>
+    </span>
+   </div>
    <div class="tbrow">
     <button id="btnFull" title="Show the whole search box again (original map)" disabled>Full Extent</button>
     <span class="sep"></span>
@@ -32,11 +39,6 @@
     <button id="btnId" class="toggle id" aria-pressed="false" title="Identify: then click near a symbol to see its DBF record" disabled>ID</button>
     <span class="sep"></span>
     <button id="btnMeasure" class="toggle" aria-pressed="false" title="Measure distances: left-click points, right-click to finish" disabled>Measure Dist</button>
-    <span class="sep"></span>
-    <span class="bmWrap">
-      <button id="btnBookmarks" aria-haspopup="menu" aria-expanded="false" title="Saved map views: pick one to zoom to it, or New&hellip; to save this view" disabled>Bookmarks &#9662;</button>
-      <div id="bmMenu" role="menu" hidden><!-- Filled by app.js. --></div>
-    </span>
     <span class="spring"></span>
     <button id="btnOpen" title="Open the folder with DrawMap_LinesAndPoints.cfg and the Shape files">Open Folder&hellip;</button>
    </div>
@@ -117,6 +119,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=32"></script>
+  <script type="module" src="js/app.js?v=33"></script>
 </body>
 </html>
