@@ -22,6 +22,24 @@ export function utmZoneFromPrj(prjText) {
   return DEFAULT_UTM_ZONE;
 }
 
+/** True when .PRJ text names Web Mercator (WGS_1984_Web_Mercator_Auxiliary_Sphere, EPSG:3857). */
+export function isWebMercatorPrj(prjText) {
+  return /Web_Mercator|Mercator_Auxiliary_Sphere|Pseudo[-_ ]Mercator|Popular_Visualisation/i.test(prjText || '');
+}
+
+const WM_R = 6378137.0;               // The sphere of Web Mercator.
+
+/** Web Mercator meters to [lon, lat] in degrees. */
+export function webMercatorToLatLon(x, y) {
+  return [x / WM_R / DEG, Math.atan(Math.sinh(y / WM_R)) / DEG];
+}
+
+/** Lat/Lon (degrees) to Web Mercator [x, y]; latitudes are kept inside +/-85.06. */
+export function latLonToWebMercator(lat, lon) {
+  const phi = Math.max(-85.06, Math.min(85.06, lat)) * DEG;
+  return [WM_R * lon * DEG, WM_R * Math.log(Math.tan(Math.PI / 4 + phi / 2))];
+}
+
 /** True when (x, y) are UTM meters rather than Lat/Lon degrees. */
 export function isUtm(x, y) {
   return y > 90 && Math.abs(x) > 180;

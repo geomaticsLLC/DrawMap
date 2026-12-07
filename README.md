@@ -1,7 +1,8 @@
 # DrawMap Web
 
 DrawMap in a web browser. It draws the ESRI Shape file layers named in
-`DrawMap_LinesAndPoints.cfg`: points, lines and polygon outlines, in Lat/Lon or UTM. It has
+`DrawMap_LinesAndPoints.cfg`: points, lines and polygon outlines, in Lat/Lon, UTM or Web
+Mercator (a `.prj` naming `WGS_1984_Web_Mercator_Auxiliary_Sphere`). It has
 the same tools as the Windows DrawMap:
 
 - Full Extent, Zoom In, Zoom Out, Window (zoom to a window), Drag

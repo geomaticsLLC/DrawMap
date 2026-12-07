@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm } from './geo.js?v=24';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator } from './geo.js?v=25';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -167,9 +167,11 @@ async function loadLayer(lc, box, whole, progress) {
   const shapeName = SHAPE_NAMES[shapeType] || String(shapeType);
   const fileXmax = head.getFloat64(52, true), fileYmax = head.getFloat64(60, true);
 
+  const prj = await readAllText(lc.files.prj);
   const L = {
     name: lc.name, displayName: lc.displayName, isLine: false, shapeType: shapeName,
-    utmZone: utmZoneFromPrj(await readAllText(lc.files.prj)),
+    utmZone: utmZoneFromPrj(prj),
+    webMercator: isWebMercatorPrj(prj),   // WGS_1984_Web_Mercator_Auxiliary_Sphere: always meters.
     recordsRead: 0, symbolType: lc.symbolType, dbf: lc.files.dbf, cpg: lc.files.cpg, dbfHeader: null,
   };
   if (POINT_TYPES.includes(shapeType)) L.isLine = false;
@@ -205,7 +207,8 @@ async function loadLayer(lc, box, whole, progress) {
       r++;
       if (len >= 20 && POINT_TYPES.includes(vv.getInt32(c, true))) {
         let x = vv.getFloat64(c + 4, true), y = vv.getFloat64(c + 12, true);
-        if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
+        if (L.webMercator) [x, y] = webMercatorToLatLon(x, y);
+        else if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
         if (x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY) {
           xy.push(x); xy.push(y); rec.push(r);
         }
@@ -219,7 +222,7 @@ async function loadLayer(lc, box, whole, progress) {
   } else {
     const fileIsUtm = fileYmax > 90 && Math.abs(fileXmax) > 180;
     const nb = whole ? { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity }
-      : (fileIsUtm ? utmBoxAround(box, L.utmZone) : box);
+      : L.webMercator ? webMercatorBoxAround(box) : (fileIsUtm ? utmBoxAround(box, L.utmZone) : box);
     const est = Math.ceil((total - 100) / 16);
     const coords = new GrowF64(Math.min(est * 2, 2e7));
     const partStart = new GrowI32(1024), featPart = new GrowI32(1024), featRec = new GrowI32(1024);
@@ -251,7 +254,8 @@ async function loadLayer(lc, box, whole, progress) {
         partStart.push(coords.n / 2);
         for (let i = s; i < e; i++) {
           let x = v.getFloat64(pts + 16 * i, true), y = v.getFloat64(pts + 16 * i + 8, true);
-          if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
+          if (L.webMercator) [x, y] = webMercatorToLatLon(x, y);
+          else if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
           coords.push(x); coords.push(y);
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
@@ -279,6 +283,13 @@ async function loadLayer(lc, box, whole, progress) {
   }
   progress(100);
   return L;
+}
+
+/** The Web Mercator box that encloses a Lat/Lon box (its edges stay straight), plus 1 m. */
+function webMercatorBoxAround(box) {
+  const [x1, y1] = latLonToWebMercator(box.minY, box.minX);
+  const [x2, y2] = latLonToWebMercator(box.maxY, box.maxX);
+  return { minX: x1 - 1, minY: y1 - 1, maxX: x2 + 1, maxY: y2 + 1 };
 }
 
 /** A UTM box that encloses a Lat/Lon box (its edges are curved in UTM), plus 1 m. */
