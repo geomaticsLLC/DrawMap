@@ -10,6 +10,9 @@
 //   LAYERn_SYMBOL_SIZE_MM  Symbol size, or line width for LINE, in millimeters (default 1).
 //   LAYERn_SYMBOL_COLOR    Color name (RED, DarkGreen, PALE YELLOW ...), #RRGGBB, or R,G,B.
 //                          LAYERn_SYNBOL_COLOR is accepted too.  Default RED.
+//   LAYERn_FILL_COLOR      Polygon layers: fill color, written the same way (default: no fill).
+//                          The outline is still drawn on top in SYMBOL_COLOR; holes stay empty.
+//   LAYERn_FILL_OPACITY    Opacity of the fill in percent, 0 to 100 (default 100 = solid).
 //   LAYERn_LOOKUP_FIELDS   DBF fields for a Find box on this layer, e.g. StreetName,LCity: they are
 //                          listed for each match (one row per different combination).  Each
 //                          layer that has it gets its own box.
@@ -32,7 +35,7 @@ export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'LINE']
 
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
   'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR'];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT)?$/i;
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -180,6 +183,22 @@ function readLayer(n, value, errors) {
     const rgb = parseColor(c);
     if (rgb) layer.color = rgb;
     else errors.push(`${key}_SYMBOL_COLOR must be a color name, #RRGGBB, or R,G,B (found "${c}").`);
+  }
+
+  // LAYERn_FILL_COLOR and LAYERn_FILL_OPACITY (polygon layers; checked when the layer is loaded).
+  layer.fill = null;
+  layer.fillOpacity = 1;
+  const fc = value(`${key}_FILL_COLOR`), fo = value(`${key}_FILL_OPACITY`);
+  if (fo.length > 0) {
+    const pct = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(fo) ? parseFloat(fo) : NaN;
+    if (!(pct >= 0 && pct <= 100)) errors.push(`${key}_FILL_OPACITY must be a percentage from 0 to 100 (found "${fo}").`);
+    else if (fc.length === 0) errors.push(`${key}_FILL_OPACITY needs ${key}_FILL_COLOR.`);
+    else layer.fillOpacity = Math.round(pct * 2.55) / 255;    // Same steps as the desktop's alpha.
+  }
+  if (fc.length > 0) {
+    const rgb = parseColor(fc);
+    if (rgb) layer.fill = rgb;
+    else errors.push(`${key}_FILL_COLOR must be a color name, #RRGGBB, or R,G,B (found "${fc}").`);
   }
   return layer;
 }

@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator } from './geo.js?v=25';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator } from './geo.js?v=28';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -177,6 +177,8 @@ async function loadLayer(lc, box, whole, progress) {
   if (POINT_TYPES.includes(shapeType)) L.isLine = false;
   else if (LINE_TYPES.includes(shapeType)) L.isLine = true;
   else throw new Error(`Shape type ${shapeName} is not supported (point, line and polygon files only).`);
+  L.isPolygon = [5, 15, 25].includes(shapeType);
+  if (lc.fill && !L.isPolygon) throw new Error(`${lc.name}_FILL_COLOR can only be used for a polygon layer (this is a ${shapeName} layer).`);
 
   // Symbol type: default by shape type; LINE only for line/polygon layers and vice versa.
   if (!lc.symbolTypeGiven) {
@@ -373,10 +375,76 @@ function drawMap(v, symbols, background) {
   // The highest-numbered layer first, so LAYER1 ends up on top.
   for (let k = layers.length - 1; k >= 0; k--) {
     const L = layers[k], s = symbols[k];
+    if (L.isPolygon && s.fill) fillPolygons(ctx, L, v, s.fill, s.fillOpacity);   // Under the outlines.
     if (L.isLine) drawLines(ctx, L, v, s.sizePx, s.color);
     else stampPoints(ctx, L, v, s.sizePx, s.color, L.symbolType);
   }
   return canvas;
+}
+
+/**
+ * Polygon fill (FILL_COLOR, FILL_OPACITY).  Each feature's rings make one path filled with the
+ * even-odd rule, so holes (and islands in them) come out right.  Rings reaching far outside the
+ * image are clipped to a rectangle just outside it (Sutherland-Hodgman), as on the desktop.
+ */
+function fillPolygons(ctx, L, v, color, opacity) {
+  ctx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${opacity})`;
+  const W = v.width, H = v.height, M = 1000;
+  const rect = [-M, -M, W + M, H + M];
+  const { ox, oy, kx, ky } = v;
+  const c = L.coords, ps = L.partStart, fp = L.featPart, fb = L.featBox;
+  for (let f = 0; f < L.featRec.length; f++) {
+    const b = 4 * f;
+    if (ox + fb[b + 2] * kx < 0 || ox + fb[b] * kx > W || oy - fb[b + 1] * ky < 0 || oy - fb[b + 3] * ky > H) continue;
+    let any = false;
+    ctx.beginPath();
+    for (let p = fp[f]; p < fp[f + 1]; p++) {
+      const s = ps[p], e = ps[p + 1];
+      if (e - s < 3) continue;
+      let ring = [], inside = true;
+      for (let i = s; i < e; i++) {
+        const x = ox + c[2 * i] * kx, y = oy - c[2 * i + 1] * ky;
+        const n = ring.length;
+        if (n > 0 && i < e - 1 && Math.abs(x - ring[n - 2]) < 0.5 && Math.abs(y - ring[n - 1]) < 0.5) continue;
+        ring.push(x, y);
+        if (x < rect[0] || x > rect[2] || y < rect[1] || y > rect[3]) inside = false;
+      }
+      if (!inside) ring = clipRing(ring, rect);
+      if (ring.length < 6) continue;
+      ctx.moveTo(ring[0], ring[1]);
+      for (let i = 2; i < ring.length; i += 2) ctx.lineTo(ring[i], ring[i + 1]);
+      ctx.closePath();
+      any = true;
+    }
+    if (any) ctx.fill('evenodd');
+  }
+}
+
+/** Sutherland-Hodgman clipping of a closed ring [x0, y0, x1, y1, ...] to [minX, minY, maxX, maxY]. */
+function clipRing(ring, [minX, minY, maxX, maxY]) {
+  let pts = ring;
+  for (let edge = 0; edge < 4 && pts.length > 0; edge++) {
+    const inside = (x, y) => (edge === 0 ? x >= minX : edge === 1 ? x <= maxX : edge === 2 ? y >= minY : y <= maxY);
+    const cross = (ax, ay, bx, by) => {
+      const t = edge === 0 ? (minX - ax) / (bx - ax) : edge === 1 ? (maxX - ax) / (bx - ax)
+        : edge === 2 ? (minY - ay) / (by - ay) : (maxY - ay) / (by - ay);
+      return [ax + t * (bx - ax), ay + t * (by - ay)];
+    };
+    const out = [];
+    let px = pts[pts.length - 2], py = pts[pts.length - 1], pIn = inside(px, py);
+    for (let i = 0; i < pts.length; i += 2) {
+      const x = pts[i], y = pts[i + 1], cIn = inside(x, y);
+      if (cIn) {
+        if (!pIn) out.push(...cross(px, py, x, y));
+        out.push(x, y);
+      } else if (pIn) {
+        out.push(...cross(px, py, x, y));
+      }
+      px = x; py = y; pIn = cIn;
+    }
+    pts = out;
+  }
+  return pts;
 }
 
 /**

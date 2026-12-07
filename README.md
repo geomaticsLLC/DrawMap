@@ -56,6 +56,23 @@ All the other settings work the same way: symbol type, size and color,
 `MAP_BACKGROUND_COLOR`, and `LOWER_LEFT_LAT_LON` / `UPPER_RIGHT_LAT_LON` (leave both out to
 draw the whole files).
 
+### Filled polygons (FILL_COLOR)
+
+Polygon layers are drawn as outlines unless they have a fill color (both versions):
+
+```
+LAYER3_FILL_COLOR=LIGHT GREEN
+LAYER3_FILL_OPACITY=40
+```
+
+| Setting | Meaning |
+|---|---|
+| `LAYERn_FILL_COLOR` | Fill color, written like `SYMBOL_COLOR` (a name, `#RRGGBB` or `R,G,B`). Polygon layers only. The outline is still drawn on top in `SYMBOL_COLOR`, and holes (a lake inside a town) stay empty. |
+| `LAYERn_FILL_OPACITY` | How solid the fill is, in percent: 100 = solid (the default), 40 = see-through. |
+
+A fill hides the layers drawn under it. Lower layer numbers are drawn on top, so a filled
+layer is usually the last one.
+
 ### Find a name (LOOKUP_FIELDS)
 
 `LAYERn_LOOKUP_FIELDS=StreetName,LCity` adds a text box and a **Find** button to the top

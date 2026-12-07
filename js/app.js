@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=25';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=25';
-import { geodeticDistance } from './geo.js?v=25';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=28';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=28';
+import { geodeticDistance } from './geo.js?v=28';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -41,7 +41,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=25', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=28', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -177,7 +177,7 @@ async function loadLayers(c) {
       searchBox: c.useWholeFiles ? null : c.searchBox,
       layers: c.layers.map((lc) => ({
         name: lc.name, displayName: lc.displayName, files: lc.files,
-        symbolType: lc.symbolType, symbolTypeGiven: lc.symbolTypeGiven,
+        symbolType: lc.symbolType, symbolTypeGiven: lc.symbolTypeGiven, fill: lc.fill,
       })),
     }, 'load');
   } catch (err) {
@@ -354,7 +354,7 @@ function dotPixels(k) {
 }
 
 function symbolsForWorker() {
-  return cfg.layers.map((lc, k) => ({ sizePx: dotPixels(k), color: lc.color }));
+  return cfg.layers.map((lc, k) => ({ sizePx: dotPixels(k), color: lc.color, fill: lc.fill, fillOpacity: lc.fillOpacity }));
 }
 
 // ======================================================================================
@@ -855,6 +855,7 @@ function drawLegend(R) {
       label: lc.shapePath.split(/[\\/]/).pop().replace(/\.shp$/i, ''),
       size, color: cssColor(lc.color), isLine: data.layers[k].isLine,
       polygon: /^POLYGON/.test(data.layers[k].shapeType), symbol: data.layers[k].symbolType,
+      fill: lc.fill ? cssColor(lc.fill, lc.fillOpacity) : null,
       h: Math.max(textH, Math.min(size, 3 * textH)) + 2 * dpr,
     };
   });
@@ -881,6 +882,10 @@ function drawLegend(R) {
     ctx.strokeStyle = r.color;
     if (r.polygon) {
       const s = Math.min(sampleW, textH) * 0.8;
+      if (r.fill) {
+        ctx.fillStyle = r.fill;
+        ctx.fillRect(cx - s / 2, cy - s / 2, s, s);
+      }
       ctx.lineWidth = r.size;
       ctx.strokeRect(cx - s / 2, cy - s / 2, s, s);
     } else if (r.isLine) {
@@ -1241,7 +1246,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=25');
+    const m = await import('./testhooks.js?v=28');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }
