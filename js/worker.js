@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator } from './geo.js?v=29';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator } from './geo.js?v=30';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -45,7 +45,8 @@ function openSource(desc) {
       if (e <= s) return new ArrayBuffer(0);
       const whole = wholeFiles.get(desc.url);
       if (whole) return (await whole).slice(s, e);
-      const r = await fetch(desc.url, { headers: { Range: `bytes=${s}-${e - 1}` } });
+      // no-cache: the browser may keep a copy but checks it is current (files can be replaced).
+      const r = await fetch(desc.url, { cache: 'no-cache', headers: { Range: `bytes=${s}-${e - 1}` } });
       if (!r.ok) throw new Error('Cannot read ' + desc.url + ' (' + r.status + ')');
       if (r.status === 206) return r.arrayBuffer();
       // The server sent the whole file (it ignored the range): keep it, so it is fetched once.

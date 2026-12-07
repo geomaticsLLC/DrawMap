@@ -144,7 +144,7 @@ export async function storedFolder() {
 
 /** Read a small file descriptor as text (UTF-8, or Windows-1252 if it is not valid UTF-8). */
 export async function readText(desc) {
-  const buf = desc.kind === 'file' ? await desc.file.arrayBuffer() : await (await fetch(desc.url)).arrayBuffer();
+  const buf = desc.kind === 'file' ? await desc.file.arrayBuffer() : await (await fetch(desc.url, { cache: 'no-cache' })).arrayBuffer();   // Always the current copy.
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, '');
   } catch {
