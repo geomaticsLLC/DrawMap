@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=36';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=36';
-import { geodeticDistance } from './geo.js?v=36';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=37';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=37';
+import { geodeticDistance } from './geo.js?v=37';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -38,11 +38,12 @@ const ui = {
   lookupGroup: $('lookupGroup'), topRow: $('topRow'), bmSep: $('bmSep'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
+  route: $('btnRoute'), routeSep: $('routeSep'), routeBox: $('routeBox'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=36', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=37', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -91,6 +92,11 @@ let renderBusy = false, renderingView = null, failedView = null;
 let idMode = false, idBusy = false;
 let measureMode = false, measurePoints = [], measureTotalFeet = 0;
 let dragMode = false;
+// Route tool: the road network is loaded by its own worker (routeworker.js) after the layers.
+let routeMode = false, routeReady = false, routeBusy = false;
+let routeStart = null;                // Snapped start point {lat, lon} while waiting for the end point.
+let routeInfo = null;                 // The route shown (see route() in routeworker.js), or null.
+let routeLoadId = 0;                  // Stops an older folder's network from being used.
 let lookups = [];                                         // Find boxes: [{layerIndex, label, fields, search, built, box}].
 let found = null;                                         // Features found with the lookup box (highlighted).
 let loadStatus = '';                                      // Status bar text after loading.
@@ -167,6 +173,12 @@ async function openFolder(folder) {
       lc.files = found;
     }
   }
+  // Route tool: the road network file is found by name, like the layers.  Missing is not an
+  // error: the Route button then says how to make it.
+  if (c.routing) {
+    const g = await findShapeFile(folder, c.routing.graphName, cache);
+    c.routing.desc = g ? g.shp : null;
+  }
   if (c.errors.length > 0) {
     setStatus('Configuration problems - see message.');
     showMessage('DrawMap - configuration', `Problems in ${folder.name}/${name}:\n` + c.errors.map((s) => '  - ' + s).join('\n'));
@@ -217,9 +229,15 @@ async function loadLayers(c) {
   setupLookup();
   showFullExtent();
   restoreLastView();
+  startRouting(c);
 }
 
 function resetMap() {
+  setRouteMode(false);
+  clearRoute();
+  routeReady = false;
+  routeLoadId++;
+  ui.route.hidden = ui.routeSep.hidden = true;
   setIdMode(false);
   setMeasureMode(false);
   setZoomWindowMode(false);
@@ -313,6 +331,7 @@ function setZoom(z) {
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
   for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.measure, ui.bookmarks, ...ui.pans]) b.disabled = !loaded;
+  ui.route.disabled = !(loaded && routeReady);
   recordView();
   updateHistoryButtons();
   ui.zoomLabel.textContent = !loaded ? '' : zoomFactor >= 1
@@ -417,6 +436,7 @@ function paint() {
   if (mapImage) drawMapImage();
   if (found) drawFound();
   if (highlight) drawHighlight();
+  drawRoute();
   drawMeasureLine();
   drawZoomWindow();
   if (!dragging) scheduleSaveLastView();
@@ -937,7 +957,7 @@ function drawLegend(R) {
 // ======================================================================================
 // Modes: ID, Measure Dist, Window and Drag exclude each other.
 function setCursor() {
-  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode);
+  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode);
   canvas.classList.toggle('grab', dragMode);
 }
 
@@ -946,6 +966,7 @@ function setDragMode(on) {
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
+  if (on && routeMode) setRouteMode(false);
   dragMode = on;
   ui.drag.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -961,6 +982,7 @@ function setIdMode(on) {
   if (on && dragMode) setDragMode(false);
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
+  if (on && routeMode) setRouteMode(false);
   idMode = on;
   ui.id.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -971,6 +993,7 @@ function setMeasureMode(on) {
   if (on && dragMode) setDragMode(false);
   if (on && idMode) setIdMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
+  if (on && routeMode) setRouteMode(false);
   measureMode = on;
   ui.measure.setAttribute('aria-pressed', String(on));
   measurePoints = [];
@@ -986,6 +1009,7 @@ function setZoomWindowMode(on) {
   if (on && dragMode) setDragMode(false);
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
+  if (on && routeMode) setRouteMode(false);
   zoomWindowMode = on;
   zoomCornerSet = false;
   ui.zoomWindow.setAttribute('aria-pressed', String(on));
@@ -1034,6 +1058,226 @@ function zoomWindowClick(button, p) {
     showPrompt(ZOOM_PROMPT_1);
     setZoom(zoomFactor * ratio);
   }
+}
+
+// ---- Route ----
+// Fastest route between two clicked points on the roads of ROADS_SHAPEFILE, read from the road
+// network file (.rgraph) that the Windows DrawMap builds.  The same search as the Windows DrawMap.
+const ROUTE_PROMPT_1 = 'Route: left-click the START point.  Right-click ends Route; Esc also removes the route.';
+const ROUTE_PROMPT_2 = 'Route: now left-click the END point.';
+const ROUTE_COLOR = 'rgba(0,90,255,0.82)';
+const MAX_SNAP_FEET = 3281;           // 1,000 m, as in routeworker.js.
+
+let routeWorker = null;
+const routePending = new Map();
+let routeNextId = 1;
+function routeRequest(type, payload) {
+  if (!routeWorker) {
+    routeWorker = new Worker(new URL('./routeworker.js?v=37', import.meta.url), { type: 'module' });
+    routeWorker.onmessage = (e) => {
+      const m = e.data, p = routePending.get(m.id);
+      if (!p) return;
+      routePending.delete(m.id);
+      if (m.type.endsWith('Error')) p.reject(new Error(m.message)); else p.resolve(m);
+    };
+    routeWorker.onerror = (e) => {
+      for (const p of routePending.values()) p.reject(new Error(e.message || 'The routing worker failed.'));
+      routePending.clear();
+    };
+  }
+  const id = routeNextId++;
+  return new Promise((resolve, reject) => {
+    routePending.set(id, { resolve, reject });
+    routeWorker.postMessage({ ...payload, type, id });
+  });
+}
+
+async function startRouting(c) {
+  if (!c.routing) return;
+  const myLoad = ++routeLoadId;
+  ui.route.hidden = ui.routeSep.hidden = false;
+  ui.route.disabled = true;
+  if (!c.routing.desc) {
+    ui.route.title = `Route is not available: the road network file ${c.routing.graphName} was not found in the folder.  ` +
+      'Open the same configuration once in the Windows DrawMap to build it, then put it beside the roads Shape file.';
+    return;
+  }
+  ui.route.title = 'Route: loading the road network...';
+  const base = loadStatus;
+  setStatus(base + '   Loading the road network...');
+  let res;
+  try {
+    res = await routeRequest('load', { desc: c.routing.desc, penaltyFactor: c.routing.penaltyFactor });
+  } catch (err) {
+    if (myLoad !== routeLoadId) return;
+    ui.route.title = 'Route is not available: ' + err.message;
+    setStatus(base + '   Routing NOT available.');
+    showMessage('DrawMap - routing', 'The road network could not be loaded:\n' + err.message);
+    return;
+  }
+  if (myLoad !== routeLoadId) return;
+  routeReady = true;
+  ui.route.disabled = !data;
+  ui.route.title = 'Fastest route: left-click the start point, then the end point';
+  loadStatus = base + `   Routing ready (${(res.ms / 1000).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s).`;
+  if (ui.status.textContent.startsWith(base)) setStatus(loadStatus);
+}
+
+function setRouteMode(on) {
+  if (on && dragMode) setDragMode(false);
+  if (on && idMode) setIdMode(false);
+  if (on && measureMode) setMeasureMode(false);
+  if (on && zoomWindowMode) setZoomWindowMode(false);
+  routeMode = on;
+  routeStart = null;
+  ui.route.setAttribute('aria-pressed', String(on));
+  showPrompt(on ? ROUTE_PROMPT_1 : '');
+  setCursor();
+  positionRouteBox();
+  invalidate();
+}
+
+function clearRoute() {
+  routeInfo = null;
+  routeStart = null;
+  ui.routeBox.textContent = '';
+  ui.routeBox.hidden = true;
+  invalidate();
+}
+
+/** Esc: end the Route tool and remove the route. */
+function escapeRoute() {
+  if (routeMode) setRouteMode(false);
+  clearRoute();
+}
+
+function positionRouteBox() {
+  ui.routeBox.style.top = (ui.prompt.hidden ? 8 : ui.prompt.offsetTop + ui.prompt.offsetHeight + 8) + 'px';
+}
+
+async function routeClick(p) {
+  if (!routeReady || routeBusy || mapScale <= 0) return;
+  const clicked = screenToLatLon(p);
+  routeBusy = true;
+  document.body.style.cursor = 'progress';
+  try {
+    if (!routeStart) {
+      const s = (await routeRequest('snap', clicked)).point;
+      if (!routeMode) return;
+      if (!s) {
+        showPrompt(`Route: no drivable road within ${MAX_SNAP_FEET.toLocaleString()} ft of that point.  Click the START point again.`);
+        return;
+      }
+      routeStart = s;
+      routeInfo = null;
+      ui.routeBox.hidden = true;
+      showPrompt(ROUTE_PROMPT_2);
+      invalidate();
+      return;
+    }
+    const info = (await routeRequest('route', { from: routeStart, to: clicked })).info;
+    if (!routeMode) return;
+    routeStart = null;
+    showPrompt(ROUTE_PROMPT_1);
+    if (info.snapFailed) {
+      showPrompt('Route: ' + info.message + '  Click the START point again.');
+      invalidate();
+      return;
+    }
+    routeInfo = info;
+    showRouteText(info);
+    if (info.found) fitRoute(info);
+    invalidate();
+  } catch (err) {
+    showMessage('DrawMap - routing', err.message);
+  } finally {
+    routeBusy = false;
+    document.body.style.cursor = '';
+  }
+}
+
+/** "1 h 05 min", "12 min" or "45 s". */
+function formatTime(seconds) {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+}
+
+/** Miles, or feet under a tenth of a mile. */
+function formatDistance(meters) {
+  const miles = meters / 1609.344;
+  if (miles < 0.1) return `${Math.round(meters / 0.3048).toLocaleString()} ft`;
+  return `${miles.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mi`;
+}
+
+function showRouteText(info) {
+  const lines = [];
+  if (!info.found) {
+    lines.push('No route found.', info.message);
+  } else {
+    lines.push(`Fastest route:  ${formatDistance(info.meters)},  ${formatTime(info.seconds)}`);
+    lines.push(`Start ${formatDistance(info.startSnapMeters)} and end ${formatDistance(info.finishSnapMeters)} from the points clicked.`);
+    if (info.movedToMainNetwork) {
+      lines.push('(The nearest road to a clicked point is not joined to the road network;', ' the nearest joined road was used.)');
+    }
+    lines.push('');
+    info.steps.forEach((s, i) => lines.push(`${String(i + 1).padStart(3)}. ${s.name}  -  ${formatDistance(s.meters)}`));
+  }
+  ui.routeBox.textContent = lines.join('\n');
+  ui.routeBox.style.whiteSpace = info.found ? 'pre' : 'pre-wrap';
+  ui.routeBox.hidden = false;
+  ui.routeBox.scrollTop = 0;
+  positionRouteBox();
+}
+
+/** Zoom out (keeping the scale if it already fits) so the whole route is on screen. */
+function fitRoute(info) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [lon, lat] of info.path) {
+    if (lon < minX) minX = lon;
+    if (lon > maxX) maxX = lon;
+    if (lat < minY) minY = lat;
+    if (lat > maxY) maxY = lat;
+  }
+  computeTransform(W, H);
+  const a = toScreen(minX, maxY), b = toScreen(maxX, minY);
+  const m = marginPx();
+  if (a.x >= m && a.y >= m && b.x <= W - m && b.y <= H - m) return;
+  const rectW = Math.max(1, b.x - a.x), rectH = Math.max(1, b.y - a.y);
+  const ratio = Math.min(Math.max(1, W - 2 * m) / rectW, Math.max(1, H - 2 * m) / rectH) * 0.9;
+  centerLon = (minX + maxX) / 2;
+  centerLat = (minY + maxY) / 2;
+  setZoom(zoomFactor * Math.min(1, ratio));
+}
+
+function drawRoute() {
+  if (routeStart) drawRouteDot(routeStart, '#32cd32');
+  if (!routeInfo || !routeInfo.found) return;
+  ctx.strokeStyle = ROUTE_COLOR;
+  ctx.lineWidth = 5 * dpr;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  routeInfo.path.forEach(([lon, lat], i) => {
+    const s = toScreen(lon, lat);
+    if (i === 0) ctx.moveTo(s.x + dragOffset.x, s.y + dragOffset.y); else ctx.lineTo(s.x + dragOffset.x, s.y + dragOffset.y);
+  });
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  drawRouteDot(routeInfo.start, '#32cd32');
+  drawRouteDot(routeInfo.finish, '#ff0000');
+}
+
+function drawRouteDot(p, color) {
+  const s = toScreen(p.lon, p.lat), r = 6 * dpr;
+  ctx.beginPath();
+  ctx.ellipse(s.x + dragOffset.x, s.y + dragOffset.y, r, r, 0, 0, 2 * Math.PI);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = dpr;
+  ctx.stroke();
 }
 
 // ---- ID ----
@@ -1163,9 +1407,12 @@ canvas.addEventListener('pointerup', (e) => {
   } else if (e.button === 0) {
     endDrag();
     if (measureMode && !lastDragMoved) addMeasurePoint(p);
+    else if (routeMode && !lastDragMoved) routeClick(p);
     else if (idMode && !idBusy && data) identify(p);
   } else if (e.button === 2 && measureMode) {
     setMeasureMode(false);              // Right-click ends measuring.
+  } else if (e.button === 2 && routeMode) {
+    setRouteMode(false);                // Right-click ends Route (the route stays on the map).
   }
 });
 canvas.addEventListener('pointercancel', endDrag);
@@ -1214,6 +1461,7 @@ document.addEventListener('keydown', (e) => {
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
   else if (dragMode) setDragMode(false);
+  else if (routeMode || routeInfo || routeStart) escapeRoute();
   else if (found) clearFound();
   else return;
   e.preventDefault();
@@ -1233,6 +1481,7 @@ for (const b of ui.pans) {
 }
 ui.id.onclick = () => { if (data && !idBusy) setIdMode(!idMode); };
 ui.measure.onclick = () => { if (data) setMeasureMode(!measureMode); };
+ui.route.onclick = () => { if (data && routeReady) setRouteMode(!routeMode); };
 // ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
 // other toolbar button.
 $('toolbar').addEventListener('click', (e) => {
@@ -1241,6 +1490,8 @@ $('toolbar').addEventListener('click', (e) => {
   if (b !== ui.id && idMode) setIdMode(false);
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
+  // Route ends with ID, Measure Dist, Window or Drag (zooming and panning keep it on).
+  if (routeMode && [ui.id, ui.measure, ui.zoomWindow, ui.drag].includes(b)) setRouteMode(false);
 });
 
 // ---- Last view (restored at the next visit) ----
@@ -1522,8 +1773,8 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=36');
-    m.install({ openFolder, request, getState, setView, invalidate });
+    const m = await import('./testhooks.js?v=37');
+    m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
   // ?data=<name> opens a sample data set published with the page (e.g. ?data=maine).
@@ -1550,7 +1801,8 @@ async function start() {
 
 // ---- For the test page (testhooks.js) ----
 function getState() {
-  return { cfg, data, zoomFactor, centerLon, centerLat, W, H, dpr, mapImageView, renderBusy, symbols: cfg ? symbolsForWorker() : null };
+  return { cfg, data, zoomFactor, centerLon, centerLat, W, H, dpr, mapImageView, renderBusy, symbols: cfg ? symbolsForWorker() : null,
+    routeReady, routeMode, routeStart, routeInfo, toScreen: (lon, lat) => toScreen(lon, lat) };
 }
 function setView(z, lon, lat) {
   if (lon !== undefined) { centerLon = lon; centerLat = lat; }

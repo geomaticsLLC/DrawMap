@@ -3,8 +3,8 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=36';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=36';
+import { HttpFolder, folderFromFileList } from './sources.js?v=37';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=37';
 
 export function install(app) {
   const t = {
@@ -111,6 +111,29 @@ export function install(app) {
       return { utmPoints: n, maxLatLonDiffDeg: maxLatLonDiff, maxLatLonDiffMeters: maxLatLonDiff * 111320,
         maxRoundTripMeters: maxRoundTripM, distances: d, maxDistDiffMeters: maxDistDiffM };
     },
+    /** Route tool: random routes through the same code the Route tool uses (counts only). */
+    async routeTest(n = 200) {
+      return (await app.routeRequest('routeTest', { n })).lines;
+    },
+    /** One route between two {lat, lon} points: numbers only (no street names). */
+    async routeOne(from, to) {
+      const info = (await app.routeRequest('route', { from, to })).info;
+      return { found: info.found, snapFailed: info.snapFailed, meters: +info.meters.toFixed(1), seconds: +info.seconds.toFixed(1),
+        edges: info.edges, steps: info.steps.length, pathPoints: info.path.length };
+    },
+    /** Route state: whether the network is ready, and the route shown (numbers only). */
+    routeState() {
+      const s = app.getState();
+      const i = s.routeInfo;
+      return { ready: s.routeReady, mode: s.routeMode, startSet: !!s.routeStart,
+        route: i ? { found: i.found, meters: +i.meters.toFixed(1), seconds: +i.seconds.toFixed(1), steps: i.steps.length } : null };
+    },
+    /** Screen position (CSS pixels on the canvas) of a {lat, lon} point, for test clicks. */
+    screenPoint(p) {
+      const s = app.getState(), q = s.toScreen(p.lon, p.lat);
+      return { x: q.x / s.dpr, y: q.y / s.dpr };
+    },
+    utmToLatLon(e, n, zone) { const [lon, lat] = utmToLatLon(e, n, zone); return { lat, lon }; },
     setView: app.setView,
     /** Open File objects the way a folder chosen in the browser is opened (tests that path). */
     async openFiles(names) {

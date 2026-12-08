@@ -54,3 +54,19 @@ LAYER8=C:\GIS_Data\SampleShapeFiles\Maine_geodeticControlPts.SHP
 LAYER8_SYMBOL_TYPE=DOT
 LAYER8_SYMBOL_SIZE_MM=3
 LAYER8_SYMBOL_COLOR=GOLD
+
+'---------------- Route tool: fastest route between two clicked points ----------------
+' ME_E911ROADS.rgraph (the road network) is built from the roads by the Windows DrawMap.
+ROADS_SHAPEFILE=C:\GIS_Data\SampleShapeFiles\ME_E911ROADS.SHP
+GRAPH_FILE=C:\GIS_Data\Testing\ME_E911ROADS.rgraph
+SPEED_FIELD=SPEED
+ONEWAY_FIELD=ONEWAY
+ONEWAY_FORWARD=FT
+ONEWAY_BACKWARD=TF
+CLASS_FIELD=RDCLASS
+NAME_FIELDS=STREETNAME,SUFFIX
+EXCLUDED_CLASSES=Paper Street,Walkway,Trail,Vehicular Trail
+PENALTY_CLASSES=Private,Gated
+PENALTY_FACTOR=3
+DEFAULT_SPEED_MPH=25
+SNAP_TOLERANCE_M=1

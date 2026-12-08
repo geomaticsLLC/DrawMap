@@ -28,13 +28,25 @@
 //   UPPER_RIGHT_LAT_LON    The opposite corner.  If both are left out, the whole Shape files
 //                          are drawn.
 //   WORKING_FOLDER, LAYERn_CREATE_SIDX   Accepted but not used by the web app.
+//
+// Route tool (fastest route between two clicked points):
+//   ROADS_SHAPEFILE        The roads Shape file (UTM).  The Route button appears when it is given.
+//   GRAPH_FILE             The road network file (.rgraph) built from it by the Windows DrawMap.
+//                          Only the file name counts; it is looked for in the opened folder and
+//                          its subfolders.  Default: the roads file's name with .rgraph.
+//   PENALTY_FACTOR         Travel time factor for PENALTY_CLASSES roads (default 3).
+//   The other routing keys (SPEED_FIELD, ONEWAY_FIELD, ... see the Windows DrawMap) are used
+//   when the network file is built, so they are accepted but not used here.
 
 export const CONFIG_FILE_NAME = 'DrawMap_LinesAndPoints.cfg';
 const MAX_LAYERS = 50;
 export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'LINE'];
 
+const ROUTING_KEYS = ['ROADS_SHAPEFILE', 'GRAPH_FILE', 'SPEED_FIELD', 'ONEWAY_FIELD', 'ONEWAY_FORWARD',
+  'ONEWAY_BACKWARD', 'CLASS_FIELD', 'NAME_FIELDS', 'EXCLUDED_CLASSES', 'PENALTY_CLASSES', 'PENALTY_FACTOR',
+  'DEFAULT_SPEED_MPH', 'SNAP_TOLERANCE_M', 'TEST_ROUTES'];
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
-  'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR'];
+  'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR', ...ROUTING_KEYS];
 const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT)?$/i;
 
 /**
@@ -116,6 +128,20 @@ export function parseConfig(text) {
   }
 
   for (let n = 1; n <= count; n++) cfg.layers.push(readLayer(n, value, errors));
+
+  // Route tool: {graphName, penaltyFactor}, or null when ROADS_SHAPEFILE is not given.
+  cfg.routing = null;
+  const roads = value('ROADS_SHAPEFILE');
+  if (roads.length > 0) {
+    const graphPath = value('GRAPH_FILE') || roads.replace(/\.shp$/i, '') + '.rgraph';
+    const pf = value('PENALTY_FACTOR');
+    let penaltyFactor = 3;
+    if (pf.length > 0) {
+      if (!Number.isFinite(+pf) || +pf < 1) errors.push(`PENALTY_FACTOR must be a number of 1 or more (found "${pf}").`);
+      else penaltyFactor = +pf;
+    }
+    cfg.routing = { graphName: graphPath.split(/[\\/]/).pop(), penaltyFactor };
+  }
   return cfg;
 }
 

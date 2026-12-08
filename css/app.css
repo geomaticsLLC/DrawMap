@@ -43,7 +43,7 @@ body {
 #toolbar button.id { font-weight: bold; }
 #toolbar .sep { width: 1px; height: 18px; background: #c8c8c8; margin: 0 3px; }
 #toolbar .spring { flex: 1; }
-#toolbar .tbrow[hidden] { display: none; }
+#toolbar .tbrow[hidden], #toolbar button[hidden], #toolbar .sep[hidden] { display: none; }
 /* Bookmarks drop-down */
 .bmWrap { position: relative; display: inline-block; }
 #bmMenu {
@@ -122,6 +122,25 @@ body {
   resize: none;
   background: #fff;
 }
+/* Route tool: the route's length, time and streets.  As tall as its text (long routes scroll). */
+#routeBox {
+  position: absolute;
+  left: 8px;
+  top: 40px;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(420px, calc(100% - 16px));
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 4px 6px;
+  font: inherit;
+  white-space: pre;
+  background: #fff;
+  border: 1px solid #767676;
+  user-select: text;
+}
+#routeBox[hidden] { display: none; }
 
 /* Start panel */
 #startPanel {
