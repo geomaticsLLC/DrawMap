@@ -44,15 +44,25 @@ body {
 #toolbar .sep { width: 1px; height: 18px; background: #c8c8c8; margin: 0 3px; }
 #toolbar .spring { flex: 1; }
 #toolbar .tbrow[hidden], #toolbar button[hidden], #toolbar .sep[hidden] { display: none; }
-/* Bookmarks drop-down */
-.bmWrap { position: relative; display: inline-block; }
-#bmMenu {
+/* Tools drop-down list, and the Bookmarks list it opens (shown under the Tools button). */
+.menuWrap { position: relative; display: inline-block; }
+.dropMenu {
   position: absolute; top: 100%; left: 0; z-index: 50;
   min-width: 220px; max-height: 60vh; overflow-y: auto;
   background: #fff; border: 1px solid #a0a0a0; box-shadow: 2px 3px 8px rgba(0,0,0,0.25);
   padding: 3px 0;
 }
-#bmMenu[hidden] { display: none; }
+.dropMenu[hidden] { display: none; }
+#toolsMenu { min-width: 190px; }
+#toolbar #toolsMenu button.menuItem {
+  display: block; width: 100%; text-align: left; border-radius: 0; padding: 5px 12px 5px 26px; position: relative; font-weight: normal;
+}
+#toolbar #toolsMenu button.menuItem[hidden] { display: none; }
+/* A tool that is on (Route, Measure Dist) has a check mark. */
+#toolbar #toolsMenu button.menuItem[aria-pressed="true"] { background: #cce4f7; }
+#toolbar #toolsMenu button.menuItem[aria-pressed="true"]::before { content: "\2713"; position: absolute; left: 9px; }
+#findHelp { white-space: pre-line; }
+#findText { font: inherit; width: min(340px, 70vw); box-sizing: border-box; padding: 3px 5px; }
 #bmMenu .bmRow { display: flex; align-items: center; }
 #toolbar #bmMenu button { text-align: left; border-radius: 0; }
 #toolbar #bmMenu .bmName { flex: 1; padding: 4px 10px; }
@@ -63,12 +73,6 @@ body {
 #bmMenu .bmEmpty { padding: 4px 10px; color: #888; }
 #bmMenu hr { border: 0; border-top: 1px solid #ddd; margin: 3px 0; }
 #bmName { font: inherit; width: min(300px, 70vw); box-sizing: border-box; padding: 3px 5px; }
-#lookupGroup { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-#lookupGroup[hidden], #toolbar .sep[hidden] { display: none; }
-#lookupGroup input { font: inherit; padding: 2px 4px; box-sizing: border-box; width: 125px; }
-#lookupGroup input.wide { width: 175px; }
-/* Measure Dist and Route stay side by side when a narrow window wraps the row. */
-#toolbar .keep { display: inline-flex; align-items: center; gap: 2px; }
 
 /* Map */
 #mapArea {

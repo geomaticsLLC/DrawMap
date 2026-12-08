@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=38';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=38';
-import { geodeticDistance } from './geo.js?v=38';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=39';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=39';
+import { geodeticDistance } from './geo.js?v=39';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -35,15 +35,15 @@ const ui = {
   prev: $('btnPrev'), next: $('btnNext'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
   bookmarks: $('btnBookmarks'), bmMenu: $('bmMenu'),
-  lookupGroup: $('lookupGroup'), topRow: $('topRow'), bmSep: $('bmSep'),
+  tools: $('btnTools'), toolsMenu: $('toolsMenu'), findItems: $('findItems'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
-  route: $('btnRoute'), routeSep: $('routeSep'), routeBox: $('routeBox'),
+  route: $('btnRoute'), routeBox: $('routeBox'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=38', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=39', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -237,7 +237,9 @@ function resetMap() {
   clearRoute();
   routeReady = false;
   routeLoadId++;
-  ui.route.hidden = ui.routeSep.hidden = true;
+  ui.route.hidden = true;
+  closeToolsMenu();
+  closeBookmarkMenu();
   setIdMode(false);
   setMeasureMode(false);
   setZoomWindowMode(false);
@@ -246,9 +248,7 @@ function resetMap() {
   highlight = null;
   found = null;
   lookups = [];
-  ui.lookupGroup.hidden = true;
-  ui.topRow.hidden = true;
-  ui.lookupGroup.replaceChildren();
+  ui.findItems.replaceChildren();
   if (mapImage) mapImage.close();
   mapImage = null;
   mapImageView = null;
@@ -330,7 +330,8 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.measure, ui.bookmarks, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.bookmarks, ...ui.pans]) b.disabled = !loaded;
+  for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
   recordView();
   updateHistoryButtons();
@@ -593,43 +594,60 @@ function drawFound() {
   }
 }
 
-// ---- Find boxes (LAYERn_LOOKUP_FIELDS) ----
-/** After loading: one Find box per layer with LOOKUP_FIELDS, in LOOKUP_ORDER (indexes are built on first use). */
+// ---- Find (LAYERn_LOOKUP_FIELDS) ----
+/** "Find Street" for the label "Street" (a label that starts with Find is kept). */
+function findItemText(label) {
+  return /^find\b/i.test(label) ? label : 'Find ' + label;
+}
+
+/**
+ * After loading: one "Find <LOOKUP_LABEL>" item at the top of the Tools list per layer with
+ * LOOKUP_FIELDS, in LOOKUP_ORDER.  It asks for the name, then lists the matches (indexes are built
+ * on first use).
+ */
 function setupLookup() {
   found = null;
-  ui.lookupGroup.replaceChildren();
+  ui.findItems.replaceChildren();
   lookups = cfg.layers
     .map((lc, layerIndex) => ({ lc, layerIndex }))
     .filter((x) => x.lc.lookupFields.length > 0)
     .sort((a, b) => a.lc.lookupOrder - b.lc.lookupOrder || a.layerIndex - b.layerIndex)
     .map(({ lc, layerIndex }) => ({
-      layerIndex, label: lc.lookupLabel, fields: lc.lookupFields, search: lc.lookupSearch, sort: lc.lookupSort, built: null, box: null,
+      layerIndex, label: lc.lookupLabel, fields: lc.lookupFields, search: lc.lookupSearch, sort: lc.lookupSort, built: null, lastText: '',
     }));
-  lookups.forEach((lk, k) => {
-    if (k > 0) ui.lookupGroup.append(Object.assign(document.createElement('span'), { className: 'sep' }));
-    const id = `lookupBox${k}`;
-    const label = Object.assign(document.createElement('label'), { htmlFor: id, textContent: lk.label + ':' });
-    const box = Object.assign(document.createElement('input'), {
-      id, type: 'search', autocomplete: 'off', className: lk.search.length > 1 ? 'wide' : '',   // NAME & NAME needs room
-      placeholder: lk.search.length > 1 ? 'a name, or NAME & NAME' : 'type a name, press Enter',
-      title: lk.search.length > 1
-        ? `Searches ${lk.search.join(' and ')}.  Type one name, or two separated by & for where they meet.`
-        : `Searches ${lk.search[0]}.  Type a name (or part of one) and press Enter.`,
-    });
+  for (const lk of lookups) {
     const btn = Object.assign(document.createElement('button'), {
-      textContent: 'Find', title: 'List the matches and zoom to the one picked',
+      className: 'menuItem', type: 'button', textContent: findItemText(lk.label) + '…', disabled: !data,
+      title: lk.search.length > 1
+        ? `Searches ${lk.search.join(' and ')}: one name, or two separated by & for where they meet.`
+        : `Searches ${lk.search[0]}: a name or part of one.`,
     });
-    box.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); runLookup(lk); }
-      e.stopPropagation();                  // Typing here is not a map shortcut (Esc clears the box).
-    });
-    btn.onclick = () => runLookup(lk);
-    lk.box = box;
-    ui.lookupGroup.append(label, box, btn);
-  });
-  ui.lookupGroup.hidden = lookups.length === 0;
-  ui.bmSep.hidden = lookups.length === 0;
-  ui.topRow.hidden = false;           // Bookmarks is always on the upper row.
+    btn.setAttribute('role', 'menuitem');
+    btn.onclick = () => { closeToolsMenu(); askLookup(lk); };
+    ui.findItems.append(btn);
+  }
+}
+
+/** Find Street, Find Intersection ...: ask for the name, then find it. */
+function askLookup(lk) {
+  if (!data) return;
+  const dlg = $('findDlg'), input = $('findText');
+  $('findTitle').textContent = findItemText(lk.label);
+  $('findHelp').textContent = lk.search.length > 1
+    ? `Type one name, or two names separated by & to find where they meet (for example MAIN ST & ELM).\nSearches ${lk.search.join(' and ')}.`
+    : `Type a name, or part of one.\nSearches ${lk.search[0]}.`;
+  input.value = lk.lastText;
+  input.onkeydown = (e) => e.stopPropagation();       // Typing here is not a map shortcut.
+  $('findCancel').onclick = () => dlg.close('cancel');  // Not a submit button, so Enter finds.
+  dlg.onclose = () => {
+    const text = input.value.trim();
+    if (dlg.returnValue !== 'ok' || !text) return;
+    lk.lastText = text;
+    runLookup(lk, text);
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
+  input.select();
 }
 
 function ensureLookup(lk) {
@@ -647,9 +665,8 @@ function ensureLookup(lk) {
   return lk.built;
 }
 
-async function runLookup(lk) {
-  const text = lk.box.value.trim();
-  if (!data || text.length === 0) return;
+async function runLookup(lk, text) {
+  if (!data || !text) return;
   let res;
   try {
     await ensureLookup(lk);
@@ -1073,7 +1090,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=38', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=39', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1095,7 +1112,7 @@ function routeRequest(type, payload) {
 async function startRouting(c) {
   if (!c.routing) return;
   const myLoad = ++routeLoadId;
-  ui.route.hidden = ui.routeSep.hidden = false;
+  ui.route.hidden = false;
   ui.route.disabled = true;
   if (!c.routing.desc) {
     ui.route.title = `Route is not available: the road network file ${c.routing.graphName} was not found in the folder.  ` +
@@ -1456,7 +1473,8 @@ canvas.addEventListener('wheel', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
-  if (!ui.bmMenu.hidden) closeBookmarkMenu();
+  if (!ui.toolsMenu.hidden) closeToolsMenu();
+  else if (!ui.bmMenu.hidden) closeBookmarkMenu();
   else if (idMode) setIdMode(false);
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
@@ -1480,8 +1498,8 @@ for (const b of ui.pans) {
   b.onclick = () => pan(dx, dy);
 }
 ui.id.onclick = () => { if (data && !idBusy) setIdMode(!idMode); };
-ui.measure.onclick = () => { if (data) setMeasureMode(!measureMode); };
-ui.route.onclick = () => { if (data && routeReady) setRouteMode(!routeMode); };
+ui.measure.onclick = () => { closeToolsMenu(); if (data) setMeasureMode(!measureMode); };
+ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMode(!routeMode); };
 // ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
 // other toolbar button.
 $('toolbar').addEventListener('click', (e) => {
@@ -1723,9 +1741,27 @@ function zoomToBookmark(bm) {
   setStatus(`Bookmark "${bm.name}"`);
 }
 
-ui.bookmarks.onclick = () => { if (!data) return; if (ui.bmMenu.hidden) openBookmarkMenu(); else closeBookmarkMenu(); };
+// ---- Tools: the drop-down list of Find, Route, Measure Dist and Bookmarks ----
+function openToolsMenu() {
+  closeBookmarkMenu();
+  ui.toolsMenu.hidden = false;
+  ui.tools.setAttribute('aria-expanded', 'true');
+}
+function closeToolsMenu() {
+  ui.toolsMenu.hidden = true;
+  ui.tools.setAttribute('aria-expanded', 'false');
+}
+ui.tools.onclick = () => {
+  if (!data) return;
+  if (ui.toolsMenu.hidden && ui.bmMenu.hidden) openToolsMenu();
+  else { closeToolsMenu(); closeBookmarkMenu(); }
+};
+// Bookmarks (in the Tools list) replaces the list with the bookmark list.
+ui.bookmarks.onclick = () => { if (!data) return; closeToolsMenu(); openBookmarkMenu(); };
 document.addEventListener('pointerdown', (e) => {
-  if (!ui.bmMenu.hidden && !e.target.closest('.bmWrap')) closeBookmarkMenu();
+  if (e.target.closest('#toolsWrap')) return;
+  if (!ui.toolsMenu.hidden) closeToolsMenu();
+  if (!ui.bmMenu.hidden) closeBookmarkMenu();
 });
 
 async function chooseFolder() {
@@ -1773,7 +1809,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=38');
+    const m = await import('./testhooks.js?v=39');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

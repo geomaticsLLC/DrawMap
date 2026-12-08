@@ -5,18 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrawMap</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffcc'/%3E%3Cpath d='M1 12 L6 6 L10 9 L15 3' stroke='gray' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='6' cy='6' r='1.6' fill='red'/%3E%3Ccircle cx='10' cy='9' r='1.6' fill='red'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/app.css?v=38">
+  <link rel="stylesheet" href="css/app.css?v=39">
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Map tools">
-   <div class="tbrow" id="topRow" hidden>
-    <span id="lookupGroup" hidden><!-- One Find box per layer with LOOKUP_FIELDS (app.js). --></span>
-    <span class="sep" id="bmSep" hidden></span>
-    <span class="bmWrap">
-      <button id="btnBookmarks" aria-haspopup="menu" aria-expanded="false" title="Saved map views: pick one to zoom to it, or New&hellip; to save this view" disabled>Bookmarks &#9662;</button>
-      <div id="bmMenu" role="menu" hidden><!-- Filled by app.js. --></div>
-    </span>
-   </div>
    <div class="tbrow">
     <button id="btnFull" title="Show the whole search box again (original map)" disabled>Full Extent</button>
     <span class="sep"></span>
@@ -24,24 +16,30 @@
     <span class="sep"></span>
     <button id="btnZoomOut" title="Halve the map scale" disabled>Zoom Out</button>
     <span class="sep"></span>
-    <button id="btnZoomWindow" class="toggle" aria-pressed="false" title="Zoom to a window: left-click one corner, then right-click the opposite corner" disabled>Window</button>
+    <button data-pan="-1,0" title="Move the view to the left (west)" disabled>&#9664; L</button>
+    <button data-pan="1,0" title="Move the view to the right (east)" disabled>R &#9654;</button>
+    <button data-pan="0,1" title="Move the view up (north)" disabled>U &#9650;</button>
+    <button data-pan="0,-1" title="Move the view down (south)" disabled>&#9660; D</button>
     <span class="sep"></span>
     <button id="btnDrag" class="toggle" aria-pressed="false" title="Drag: hold the left mouse button down on the map and move the mouse to move the map (same scale)" disabled>Drag</button>
     <span class="sep"></span>
-    <button data-pan="-1,0" title="Move the view to the left (west)" disabled>&#9664; Left</button>
-    <button data-pan="1,0" title="Move the view to the right (east)" disabled>Right &#9654;</button>
-    <button data-pan="0,1" title="Move the view up (north)" disabled>&#9650; Up</button>
-    <button data-pan="0,-1" title="Move the view down (south)" disabled>&#9660; Down</button>
+    <button id="btnZoomWindow" class="toggle" aria-pressed="false" title="Zoom to a window: left-click one corner, then right-click the opposite corner" disabled>Window</button>
     <span class="sep"></span>
     <button id="btnPrev" title="Show the previous map view again" disabled>&lt;Prev</button>
     <button id="btnNext" title="Go forward again to the view shown before &lt;Prev" disabled>Next&gt;</button>
     <span class="sep"></span>
     <button id="btnId" class="toggle id" aria-pressed="false" title="Identify: then click near a symbol to see its DBF record" disabled>ID</button>
     <span class="sep"></span>
-    <span class="keep">
-     <button id="btnMeasure" class="toggle" aria-pressed="false" title="Measure distances: left-click points, right-click to finish" disabled>Measure Dist</button>
-     <span class="sep" id="routeSep" hidden></span>
-     <button id="btnRoute" class="toggle id" aria-pressed="false" title="Fastest route: left-click the start point, then the end point" disabled hidden>Route</button>
+    <!-- Tools: a drop-down list.  The Find items (one per layer with LOOKUP_FIELDS) are added by app.js. -->
+    <span class="menuWrap" id="toolsWrap">
+      <button id="btnTools" class="id" aria-haspopup="menu" aria-expanded="false" title="Find Street, Find Intersection, Route, Measure Dist and Bookmarks" disabled>Tools &#9662;</button>
+      <div id="toolsMenu" class="dropMenu" role="menu" hidden>
+        <div id="findItems"></div>
+        <button id="btnRoute" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Fastest route: left-click the start point, then the end point" disabled hidden>Route</button>
+        <button id="btnMeasure" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Measure distances: left-click points, right-click to finish" disabled>Measure Dist</button>
+        <button id="btnBookmarks" class="menuItem" role="menuitem" aria-haspopup="menu" aria-expanded="false" title="Saved map views: pick one to zoom to it, or New&hellip; to save this view" disabled>Bookmarks &#9656;</button>
+      </div>
+      <div id="bmMenu" class="dropMenu" role="menu" hidden><!-- Filled by app.js. --></div>
     </span>
     <span class="spring"></span>
     <button id="btnOpen" title="Open the folder with DrawMap_LinesAndPoints.cfg and the Shape files">Open Folder&hellip;</button>
@@ -115,6 +113,15 @@
     </form>
   </dialog>
 
+  <dialog id="findDlg">
+    <form method="dialog">
+      <h2 id="findTitle">Find</h2>
+      <p><label for="findText" id="findHelp"></label><br>
+         <input id="findText" type="search" autocomplete="off" maxlength="120"></p>
+      <div class="buttons"><button type="button" id="findCancel">Cancel</button><button value="ok" id="findOk">Find</button></div>
+    </form>
+  </dialog>
+
   <dialog id="cfgDlg">
     <form method="dialog">
       <h2>Choose the configuration file</h2>
@@ -124,6 +131,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=38"></script>
+  <script type="module" src="js/app.js?v=39"></script>
 </body>
 </html>
