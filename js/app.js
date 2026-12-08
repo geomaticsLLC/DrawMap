@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=34';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=34';
-import { geodeticDistance } from './geo.js?v=34';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=35';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=35';
+import { geodeticDistance } from './geo.js?v=35';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -42,7 +42,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=34', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=35', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -96,6 +96,13 @@ let found = null;                                         // Features found with
 let loadStatus = '';                                      // Status bar text after loading.
 let zoomWindowMode = false, zoomCornerSet = false, zoomCorner = null, zoomMouse = { x: 0, y: 0 };
 let bookmarkKey = '';                 // localStorage key of the open data folder's bookmarks (see Bookmarks).
+// Layers on and off: a check box in front of each legend row.  A click on the row turns its layer
+// off (not drawn, not found by ID) or on again.  The choice is kept in this browser, like the
+// bookmarks, for each data folder (by Shape file name), so it lasts from one visit to the next.
+let layersKey = '';                   // localStorage key of the open data folder's layer settings.
+let layerVisible = [];                // One per layer, LAYER1 first.
+let legendRows = [];                  // Legend rows on the canvas {x, y, w, h}, LAYER1 first (for clicks).
+let legendClick = false;              // The mouse button went down on the legend.
 let highlight = null, highlightTimer = 0;
 let dragging = false, dragStart = { x: 0, y: 0 }, dragOffset = { x: 0, y: 0 }, dragMoved = false, lastDragMoved = false;
 let wheelDelta = 0;
@@ -162,6 +169,7 @@ async function openFolder(folder) {
   }
   document.title = 'DrawMap';
   bookmarkKey = 'drawmap.bookmarks:' + folder.name;   // Each data folder keeps its own bookmarks.
+  layersKey = 'drawmap.layers:' + folder.name;
   await loadLayers(c);
 }
 
@@ -199,6 +207,7 @@ async function loadLayers(c) {
     `(${(data.elapsedMs / 1000).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s)` +
     (cfg.useWholeFiles ? '  - whole Shape files' : '');
   setStatus(loadStatus);
+  loadLayerVisibility();
   setupLookup();
   showFullExtent();
 }
@@ -326,13 +335,13 @@ function currentView(margin, shift) {
     kx, ky: mapScale,
     ox: offsetX - box.minX * kx + margin + shift.x,
     oy: offsetY + box.maxY * mapScale + margin + shift.y,
-    width: W + 2 * margin, height: H + 2 * margin, dpr,
+    width: W + 2 * margin, height: H + 2 * margin, dpr, vis: layerVisible.map((v) => (v ? 1 : 0)).join(''),
   };
 }
 
 function sameView(a, b) {
   return a && b && a.ox === b.ox && a.oy === b.oy && a.kx === b.kx && a.ky === b.ky &&
-    a.width === b.width && a.height === b.height && a.dpr === b.dpr;
+    a.width === b.width && a.height === b.height && a.dpr === b.dpr && a.vis === b.vis;
 }
 
 function targetView() {
@@ -358,7 +367,7 @@ function dotPixels(k) {
 }
 
 function symbolsForWorker() {
-  return cfg.layers.map((lc, k) => ({ sizePx: dotPixels(k), color: lc.color, fill: lc.fill, fillOpacity: lc.fillOpacity }));
+  return cfg.layers.map((lc, k) => ({ sizePx: dotPixels(k), color: lc.color, fill: lc.fill, fillOpacity: lc.fillOpacity, hidden: !isLayerVisible(k) }));
 }
 
 // ======================================================================================
@@ -842,12 +851,13 @@ function drawNorthArrow(R) {
 }
 
 /**
- * Legend at the lower left of R: the title LEGEND, then one row per layer (LAYER1 first) with its
- * symbol, in its color and size, and the Shape file name.  Point layers show their symbol, line
+ * Legend at the lower left of R: the title LEGEND, then one row per layer (LAYER1 first) with a check
+ * box (checked = the layer is drawn; a click on the row turns it off or on), its symbol, in its color and size, and the Shape file name.  Point layers show their symbol, line
  * layers a line, polygon layers an outlined square.  Returns the legend's right edge (0 if none).
  */
 const LEGEND_TITLE = 'LEGEND';
 function drawLegend(R) {
+  legendRows = [];
   if (!cfg || !data) return 0;
   const pxPerMm = 96 * dpr / 25.4;
   const margin = 4 * pxPerMm, pad = 4 * dpr, gap = 6 * dpr;
@@ -869,7 +879,9 @@ function drawLegend(R) {
   ctx.font = uiFont(1, true);
   const titleW = ctx.measureText(LEGEND_TITLE).width, titleH = textH + 4 * dpr;
   ctx.font = uiFont();
-  const boxW = Math.max(pad + sampleW + gap + textW + pad, pad + titleW + pad);
+  const checkW = Math.max(9 * dpr, Math.round(textH * 0.75));
+  const sx = pad + checkW + gap;   // Symbol sample, right of the check box.
+  const boxW = Math.max(sx + sampleW + gap + textW + pad, pad + titleW + pad);
   const boxH = pad + titleH + rows.reduce((s, r) => s + r.h, 0) + pad;
   const x0 = Math.round(R.left + margin), y0 = Math.round(R.bottom - margin - boxH);
   ctx.fillStyle = 'rgba(255,255,255,0.784)';
@@ -882,8 +894,11 @@ function drawLegend(R) {
   ctx.fillText(LEGEND_TITLE, x0 + (boxW - titleW) / 2, y0 + pad + titleH / 2);
   ctx.font = uiFont();
   let y = y0 + pad + titleH;
-  for (const r of rows) {
-    const cx = x0 + pad + sampleW / 2, cy = y + r.h / 2;
+  rows.forEach((r, k) => {
+    const cx = x0 + sx + sampleW / 2, cy = y + r.h / 2;
+    const visible = isLayerVisible(k);
+    legendRows.push({ x: x0, y, w: boxW, h: r.h });
+    drawCheckBox(Math.round(x0 + pad), Math.round(cy - checkW / 2), checkW, visible);
     ctx.fillStyle = r.color;
     ctx.strokeStyle = r.color;
     if (r.polygon) {
@@ -898,16 +913,16 @@ function drawLegend(R) {
       ctx.lineWidth = r.size;
       ctx.lineCap = 'butt';
       ctx.beginPath();
-      ctx.moveTo(x0 + pad, cy);
-      ctx.lineTo(x0 + pad + sampleW, cy);
+      ctx.moveTo(x0 + sx, cy);
+      ctx.lineTo(x0 + sx + sampleW, cy);
       ctx.stroke();
     } else {
       drawSymbol(ctx, r.symbol, cx, cy, Math.min(r.size, 3 * textH));
     }
-    ctx.fillStyle = '#000';
-    ctx.fillText(r.label, x0 + pad + sampleW + gap, cy);
+    ctx.fillStyle = visible ? '#000' : '#808080';
+    ctx.fillText(r.label, x0 + sx + sampleW + gap, cy);
     y += r.h;
-  }
+  });
   return x0 + boxW;
 }
 
@@ -1023,7 +1038,7 @@ async function identify(p) {
   const halves = cfg.layers.map((_, k) => dotPixels(k) / 2);
   const mpp = metersPerPixel();
   const preferPx = mpp > 0 ? ID_PREFER_POINT_FEET * 0.3048 / mpp : 0;
-  const sel = (await request('nearest', { view: v, x: p.x, y: p.y, halves, preferPx })).result;
+  const sel = (await request('nearest', { view: v, x: p.x, y: p.y, halves, preferPx, hidden: cfg.layers.map((_, k) => !isLayerVisible(k)) })).result;
   if (!sel) {
     showMessage('ID', 'There is no map feature in the map area.');
     return;
@@ -1088,6 +1103,16 @@ function eventPos(e) {
 canvas.addEventListener('pointerdown', (e) => {
   canvas.focus();
   lastDragMoved = false;
+  // A left click on a legend row turns its layer off or on (whatever tool is active).
+  legendClick = false;
+  if (e.button === 0 && data) {
+    const row = legendRowAt(eventPos(e));
+    if (row >= 0) {
+      legendClick = true;
+      toggleLayer(row);
+      return;
+    }
+  }
   // In ID mode the click selects a feature; in Zoom Window mode it sets a corner.
   if (e.button !== 0 || idMode || zoomWindowMode || !data || mapScale <= 0) return;
   dragging = true;
@@ -1100,6 +1125,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (!data || mapScale <= 0) return;
   const p = eventPos(e);
+  canvas.classList.toggle('legendRow', !dragging && legendRowAt(p) >= 0);
   if (dragging) {
     const dx = p.x - dragStart.x, dy = p.y - dragStart.y;
     if (!dragMoved && (Math.abs(dx) > 3 * dpr || Math.abs(dy) > 3 * dpr)) {
@@ -1122,6 +1148,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 canvas.addEventListener('pointerup', (e) => {
+  if (legendClick) { legendClick = false; return; }   // That click was on the legend.
   const p = eventPos(e);
   if (zoomWindowMode) {
     zoomWindowClick(e.button, p);
@@ -1207,6 +1234,77 @@ $('toolbar').addEventListener('click', (e) => {
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
 });
+
+// ---- Layers on and off (legend check boxes) ----
+const layerKey = (lc) => lc.shapePath.split(/[\\/]/).pop().toLowerCase();
+
+/** The saved settings of this data folder: {shape file name: true (on) / false (off)}. */
+function readLayerSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(layersKey) || '{}');
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  } catch {
+    return {};                          // Every layer on rather than no map.
+  }
+}
+
+/** Every layer on, except those saved as off. */
+function loadLayerVisibility() {
+  const saved = readLayerSettings();
+  layerVisible = cfg.layers.map((lc) => saved[layerKey(lc)] !== false);
+}
+
+/** Save this configuration's layers; settings of Shape files not in it are kept. */
+function saveLayerVisibility() {
+  const saved = readLayerSettings();
+  cfg.layers.forEach((lc, k) => { saved[layerKey(lc)] = layerVisible[k]; });
+  try {
+    localStorage.setItem(layersKey, JSON.stringify(saved));
+  } catch (err) {
+    showMessage('Legend', 'The layer settings could not be saved in this browser: ' + err.message);
+  }
+}
+
+function isLayerVisible(k) {
+  return k >= layerVisible.length || layerVisible[k];
+}
+
+/** The layer whose legend row is at canvas position p, or -1. */
+function legendRowAt(p) {
+  return legendRows.findIndex((r) => p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h);
+}
+
+/** Turn layer k off or on, save the choice, and redraw the map. */
+function toggleLayer(k) {
+  if (k < 0 || k >= layerVisible.length) return;
+  layerVisible[k] = !layerVisible[k];
+  if (!layerVisible[k] && highlight && highlight.layerIndex === k) highlight = null;
+  saveLayerVisibility();
+  const lc = cfg.layers[k];
+  setStatus(`${lc.name} (${lc.shapePath.split(/[\\/]/).pop().replace(/\.shp$/i, '')}) ${layerVisible[k] ? 'shown' : 'hidden'}.`);
+  invalidate();
+}
+
+/** A check box at (x, y): white square, dark border, and a check mark if checked. */
+function drawCheckBox(x, y, size, checked) {
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x, y, size, size);
+  ctx.strokeStyle = 'rgb(80,80,80)';
+  ctx.lineWidth = Math.max(1, Math.round(dpr));
+  ctx.strokeRect(x + ctx.lineWidth / 2, y + ctx.lineWidth / 2, size - ctx.lineWidth, size - ctx.lineWidth);
+  if (!checked) return;
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = Math.max(1.5 * dpr, size / 7);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x + size * 0.22, y + size * 0.52);
+  ctx.lineTo(x + size * 0.42, y + size * 0.72);
+  ctx.lineTo(x + size * 0.78, y + size * 0.28);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+}
 
 // ---- Bookmarks ----
 // Map views the user chose to save under a name.  Each is the visible map area in Lat/Lon, kept in
@@ -1365,7 +1463,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=34');
+    const m = await import('./testhooks.js?v=35');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }

@@ -11,6 +11,8 @@ the same tools as the Windows DrawMap:
 - ID, which shows a feature's DBF record
 - Measure Dist
 - a scale bar and a north arrow
+- a legend with a check box in front of each layer: a click turns the layer off or on, and the
+  choice is remembered in this browser (like the bookmarks) for each data folder
 
 ## Privacy
 

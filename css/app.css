@@ -100,6 +100,7 @@ body {
 #map.move { cursor: move; }
 #map.grab { cursor: grab; }
 #map.grab.move { cursor: grabbing; }
+#map.legendRow, #map.legendRow.cross, #map.legendRow.grab { cursor: pointer; }   /* Over a legend row: a click turns the layer off or on. */
 #prompt {
   position: absolute;
   top: 8px;

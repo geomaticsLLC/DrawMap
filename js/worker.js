@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=34';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=35';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -400,6 +400,7 @@ function drawMap(v, symbols, background) {
   // The highest-numbered layer first, so LAYER1 ends up on top.
   for (let k = layers.length - 1; k >= 0; k--) {
     const L = layers[k], s = symbols[k];
+    if (s.hidden) continue;                                   // Turned off in the legend.
     if (L.isPolygon && s.fill) fillPolygons(ctx, L, v, s.fill, s.fillOpacity);   // Under the outlines.
     if (L.isLine) drawLines(ctx, L, v, s.sizePx, s.color);
     else stampPoints(ctx, L, v, s.sizePx, s.color, L.symbolType);
@@ -646,13 +647,14 @@ function stampPoints(ctx, L, v, dot, color, shape) {
 // the panel.  The distance is measured to the edge of the symbol or line, so a click on a point
 // drawn on top of a line selects the point; ties go to the lower layer number.
 function nearest(m) {
-  self.postMessage({ type: 'nearestResult', id: m.id, result: findNearest(m.view, m.x, m.y, m.halves, m.preferPx || 0) });
+  self.postMessage({ type: 'nearestResult', id: m.id, result: findNearest(m.view, m.x, m.y, m.halves, m.preferPx || 0, m.hidden) });
 }
 
-function findNearest(v, x, y, halves, preferPx) {
+function findNearest(v, x, y, halves, preferPx, hidden) {
   const W = v.width, H = v.height;
   let best = null;
   for (let k = 0; k < layers.length; k++) {
+    if (hidden && hidden[k]) continue;                        // Turned off in the legend.
     const L = layers[k], half = halves[k];
     if (L.isLine) {
       const c = L.coords, ps = L.partStart, fp = L.featPart, fb = L.featBox;
@@ -699,7 +701,7 @@ function findNearest(v, x, y, halves, preferPx) {
   if (best && best.featureIndex !== undefined && preferPx > 0) {
     // A point feature (e.g. a road intersection) within preferPx of the place on the street
     // nearest the click is shown instead of the street.
-    const pt = pointNearSpot(v, best.spotX, best.spotY, preferPx);
+    const pt = pointNearSpot(v, best.spotX, best.spotY, preferPx, hidden);
     if (pt) return pt;
   }
   if (best && best.featureIndex !== undefined) {
@@ -713,11 +715,11 @@ function findNearest(v, x, y, halves, preferPx) {
   return best;
 }
 
-function pointNearSpot(v, x, y, maxPx) {
+function pointNearSpot(v, x, y, maxPx, hidden) {
   let best = null;
   for (let k = 0; k < layers.length; k++) {
     const L = layers[k];
-    if (L.isLine) continue;
+    if (L.isLine || (hidden && hidden[k])) continue;
     const xy = L.xy;
     for (let i = 0; i < L.rec.length; i++) {
       const d = Math.hypot(v.ox + xy[2 * i] * v.kx - x, v.oy - xy[2 * i + 1] * v.ky - y);
