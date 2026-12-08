@@ -20,9 +20,59 @@
         "size":  81956
     },
     {
+        "name":  "Contract_Zones.dbf",
+        "kind":  "file",
+        "size":  5020
+    },
+    {
+        "name":  "Contract_Zones.prj",
+        "kind":  "file",
+        "size":  505
+    },
+    {
+        "name":  "Contract_Zones.shp",
+        "kind":  "file",
+        "size":  7628
+    },
+    {
+        "name":  "Contract_Zones.shx",
+        "kind":  "file",
+        "size":  236
+    },
+    {
         "name":  "DrawMap_LinesAndPoints.txt",
         "kind":  "file",
-        "size":  1223
+        "size":  1353
+    },
+    {
+        "name":  "General_Zones.dbf",
+        "kind":  "file",
+        "size":  229794
+    },
+    {
+        "name":  "General_Zones.prj",
+        "kind":  "file",
+        "size":  505
+    },
+    {
+        "name":  "General_Zones.sbn",
+        "kind":  "file",
+        "size":  580
+    },
+    {
+        "name":  "General_Zones.sbx",
+        "kind":  "file",
+        "size":  148
+    },
+    {
+        "name":  "General_Zones.shp",
+        "kind":  "file",
+        "size":  146604
+    },
+    {
+        "name":  "General_Zones.shx",
+        "kind":  "file",
+        "size":  484
     },
     {
         "name":  "ME_E911ROADS.DBF",
@@ -83,6 +133,26 @@
         "name":  "ME_Towns.shx",
         "kind":  "file",
         "size":  7492
+    },
+    {
+        "name":  "Overlay_Zones.dbf",
+        "kind":  "file",
+        "size":  37896
+    },
+    {
+        "name":  "Overlay_Zones.prj",
+        "kind":  "file",
+        "size":  505
+    },
+    {
+        "name":  "Overlay_Zones.shp",
+        "kind":  "file",
+        "size":  871056
+    },
+    {
+        "name":  "Overlay_Zones.shx",
+        "kind":  "file",
+        "size":  540
     },
     {
         "name":  "Parcel_Map-Block-Lot_ID.dbf",
