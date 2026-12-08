@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=35';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=35';
-import { geodeticDistance } from './geo.js?v=35';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=36';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=36';
+import { geodeticDistance } from './geo.js?v=36';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -42,7 +42,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=35', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=36', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -100,6 +100,11 @@ let bookmarkKey = '';                 // localStorage key of the open data folde
 // off (not drawn, not found by ID) or on again.  The choice is kept in this browser, like the
 // bookmarks, for each data folder (by Shape file name), so it lasts from one visit to the next.
 let layersKey = '';                   // localStorage key of the open data folder's layer settings.
+// Last view: the map area on the screen is kept in this browser for each data folder (saved a
+// moment after each change, and when the page is closed or hidden) and shown again at the next
+// visit, if it overlaps the map frame.  Full Extent shows the whole frame.
+let lastViewKey = '';
+let lastViewSaved = '', lastViewTimer = 0;
 let layerVisible = [];                // One per layer, LAYER1 first.
 let legendRows = [];                  // Legend rows on the canvas {x, y, w, h}, LAYER1 first (for clicks).
 let legendClick = false;              // The mouse button went down on the legend.
@@ -170,6 +175,7 @@ async function openFolder(folder) {
   document.title = 'DrawMap';
   bookmarkKey = 'drawmap.bookmarks:' + folder.name;   // Each data folder keeps its own bookmarks.
   layersKey = 'drawmap.layers:' + folder.name;
+  lastViewKey = 'drawmap.lastview:' + folder.name;
   await loadLayers(c);
 }
 
@@ -210,6 +216,7 @@ async function loadLayers(c) {
   loadLayerVisibility();
   setupLookup();
   showFullExtent();
+  restoreLastView();
 }
 
 function resetMap() {
@@ -412,6 +419,7 @@ function paint() {
   if (highlight) drawHighlight();
   drawMeasureLine();
   drawZoomWindow();
+  if (!dragging) scheduleSaveLastView();
   const R = furnitureRect();
   const legendRight = drawLegend(R);
   drawScaleBar(scaleBarRect(R), legendRight);
@@ -1235,6 +1243,57 @@ $('toolbar').addEventListener('click', (e) => {
   if (b !== ui.drag && dragMode) setDragMode(false);
 });
 
+// ---- Last view (restored at the next visit) ----
+/** The map area on the screen as [minLon, minLat, maxLon, maxLat], or null. */
+function visibleArea() {
+  if (!data || mapScale <= 0 || W < 2 || H < 2) return null;
+  const a = screenToLatLon({ x: 0, y: 0 }), c = screenToLatLon({ x: W, y: H });
+  return [Math.min(a.lon, c.lon), Math.min(a.lat, c.lat), Math.max(a.lon, c.lon), Math.max(a.lat, c.lat)];
+}
+
+function saveLastView() {
+  clearTimeout(lastViewTimer);
+  const v = visibleArea();
+  if (!v || !lastViewKey) return;
+  const text = JSON.stringify(v);
+  if (text === lastViewSaved) return;
+  try {
+    localStorage.setItem(lastViewKey, text);
+    lastViewSaved = text;
+  } catch {
+    // The next visit shows the whole map instead.
+  }
+}
+
+/** Save the view a moment after it stops changing (called by each paint). */
+function scheduleSaveLastView() {
+  clearTimeout(lastViewTimer);
+  lastViewTimer = setTimeout(saveLastView, 1000);
+}
+addEventListener('pagehide', saveLastView);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveLastView(); });
+
+/** Show the area saved at the last visit, as large as it fits (like a bookmark), if it overlaps the frame. */
+function restoreLastView() {
+  let v;
+  try {
+    v = JSON.parse(localStorage.getItem(lastViewKey) || 'null');
+  } catch {
+    return;
+  }
+  lastViewSaved = '';
+  if (!Array.isArray(v) || v.length !== 4 || !v.every(Number.isFinite)) return;
+  const [minLon, minLat, maxLon, maxLat] = v, f = data.searchBox;
+  if (maxLon <= minLon || maxLat <= minLat || minLon > f.maxX || maxLon < f.minX || minLat > f.maxY || maxLat < f.minY) return;
+  fitCanvas();
+  computeTransform(W, H);
+  const w = (maxLon - minLon) * cosLat * mapScale, h = (maxLat - minLat) * mapScale;
+  if (!(w > 0 && h > 0)) return;
+  centerLon = (minLon + maxLon) / 2;
+  centerLat = (minLat + maxLat) / 2;
+  setZoom(zoomFactor * Math.min(W / w, H / h));
+}
+
 // ---- Layers on and off (legend check boxes) ----
 const layerKey = (lc) => lc.shapePath.split(/[\\/]/).pop().toLowerCase();
 
@@ -1463,7 +1522,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=35');
+    const m = await import('./testhooks.js?v=36');
     m.install({ openFolder, request, getState, setView, invalidate });
     return;
   }

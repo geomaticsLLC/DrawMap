@@ -13,6 +13,8 @@ the same tools as the Windows DrawMap:
 - a scale bar and a north arrow
 - a legend with a check box in front of each layer: a click turns the layer off or on, and the
   choice is remembered in this browser (like the bookmarks) for each data folder
+- the map view is remembered: the next visit opens on the area shown when the page was closed
+  (Full Extent shows the whole map)
 
 ## Privacy
 

@@ -3,8 +3,8 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=35';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=35';
+import { HttpFolder, folderFromFileList } from './sources.js?v=36';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=36';
 
 export function install(app) {
   const t = {
@@ -48,6 +48,47 @@ export function install(app) {
       const s = app.getState();
       const halves = s.cfg.layers.map((lc, k) => Math.max(s.data.layers[k].isLine ? 1 : 2, lc.symbolSizeMm * 96 / 25.4) / 2);
       return (await app.request('idTest', { samples, halves })).results;
+    },
+    /**
+     * ID with layers turned off in the legend: the same 'nearest' request the ID click sends, at a
+     * grid of screen points on a 1600 x 1000 map at the given zoom, once with every layer on, once
+     * with each layer off in turn, with only one layer on, and with all off.  Counts only.
+     */
+    async idHiddenTest(zoom = 8, onlyLayer = 0) {
+      const s = app.getState();
+      const n = s.cfg.layers.length, box = s.data.searchBox, width = 1600, height = 1000;
+      const cosLat = Math.max(0.01, Math.cos((box.minY + box.maxY) / 2 * Math.PI / 180));
+      const scale = Math.min(width / ((box.maxX - box.minX) * cosLat), height / (box.maxY - box.minY)) * zoom;
+      const cLon = (box.minX + box.maxX) / 2, cLat = (box.minY + box.maxY) / 2, kx = cosLat * scale;
+      const view = { kx, ky: scale, ox: width / 2 - cLon * kx, oy: height / 2 + cLat * scale, width, height, dpr: 1 };
+      const halves = s.cfg.layers.map((lc, k) => Math.max(s.data.layers[k].isLine ? 1 : 2, lc.symbolSizeMm * 96 / 25.4) / 2);
+      const preferPx = 25 * 0.3048 / (111320 * cosLat / kx);       // As the ID click: a point within 25 ft wins.
+      const pts = [];
+      for (let gy = 0; gy < 30; gy++) for (let gx = 0; gx < 50; gx++) pts.push([16 + gx * 32, 16 + gy * 33]);
+      const run = async (hidden) => {
+        const c = new Array(n + 1).fill(0);
+        for (const [x, y] of pts) {
+          const r = (await app.request('nearest', { view, x, y, halves, preferPx, hidden })).result;
+          c[r ? r.layerIndex : n]++;
+        }
+        return c;
+      };
+      const out = { clicks: pts.length, allOn: await run(new Array(n).fill(false)), eachOff: [] };
+      let pass = true;
+      for (let k = 0; k < n; k++) {
+        const hidden = new Array(n).fill(false); hidden[k] = true;
+        const c = await run(hidden);
+        out.eachOff.push({ layer: k + 1, foundFromHiddenLayer: c[k], counts: c });
+        if (c[k] !== 0) pass = false;
+      }
+      const only = await run(s.cfg.layers.map((_, k) => k !== onlyLayer));
+      out.onlyOneOn = { layer: onlyLayer + 1, counts: only };
+      if (only.some((v, k) => k < n && k !== onlyLayer && v > 0)) pass = false;
+      const none = await run(new Array(n).fill(true));
+      out.allOff = none;
+      if (none[n] !== pts.length) pass = false;
+      out.pass = pass;
+      return out;
     },
     /** Compare geo.js with reference values: lines "U,zone,E,N,lat,lon" and "D,lat1,lon1,lat2,lon2,meters". */
     geoCheck(refText) {
