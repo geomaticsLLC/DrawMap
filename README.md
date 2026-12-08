@@ -1,8 +1,9 @@
 # DrawMap Web
 
 DrawMap in a web browser. It draws the ESRI Shape file layers named in
-`DrawMap_LinesAndPoints.cfg`: points, lines and polygon outlines, in Lat/Lon, UTM or Web
-Mercator (a `.prj` naming `WGS_1984_Web_Mercator_Auxiliary_Sphere`). It has
+`DrawMap_LinesAndPoints.cfg`: points, lines and polygon outlines, in Lat/Lon, UTM, Web
+Mercator (a `.prj` naming `WGS_1984_Web_Mercator_Auxiliary_Sphere`) or State Plane
+(a Transverse Mercator `.prj` such as `NAD_1983_StatePlane_Maine_West_FIPS_1802_Feet`). It has
 the same tools as the Windows DrawMap:
 
 - Full Extent, Zoom In, Zoom Out, Window (zoom to a window), Drag
@@ -125,7 +126,7 @@ until Esc or the next Find. Each index is built from its .DBF file at its first 
 | `js/app.js` | Toolbar, map view, mouse and keyboard, ID, Measure, Window, Drag, scale bar, north arrow. |
 | `js/worker.js` | Reads the Shape files, draws the map image, finds features for ID, and reads DBF records. Runs in a Web Worker so the page stays responsive. |
 | `js/config.js` | Reads `DrawMap_LinesAndPoints.cfg`, with the same keys and checks as the Windows program. |
-| `js/geo.js` | UTM to Lat/Lon and geodetic distance. These give the same results as DataService2. |
+| `js/geo.js` | UTM, Web Mercator and State Plane (Transverse Mercator from the `.prj`) to Lat/Lon, and geodetic distance. These give the same results as DataService2. |
 | `js/sources.js` | Folder access, remembering the folder between visits, and reading the sample data. |
 | `data/<name>/` | Public sample data sets; `files.json` lists the files (written by `tools/make-manifest.ps1`). |
 | `js/testhooks.js`, `tools/devserver.ps1` | Testing on this computer only (`http://localhost:8765/?testdata`). |

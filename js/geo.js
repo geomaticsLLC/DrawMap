@@ -1,6 +1,8 @@
 // geo.js - UTM <-> Lat/Lon (WGS 84 / GRS 80, northern hemisphere) and geodetic distance.
 // Same rules as the desktop DrawMap: a coordinate pair is UTM when Y > 90 and |X| > 180;
 // the zone comes from the .PRJ file ("UTM_Zone_19N"), zone 19 if none.
+// Web Mercator and State Plane (any Transverse Mercator .PRJ other than UTM, e.g.
+// NAD_1983_StatePlane_Maine_West_FIPS_1802_Feet) are converted from the .PRJ instead.
 
 const A = 6378137.0;                  // Semi-major axis (m).
 const F = 1 / 298.257223563;          // Flattening.
@@ -38,6 +40,90 @@ export function webMercatorToLatLon(x, y) {
 export function latLonToWebMercator(lat, lon) {
   const phi = Math.max(-85.06, Math.min(85.06, lat)) * DEG;
   return [WM_R * lon * DEG, WM_R * Math.log(Math.tan(Math.PI / 4 + phi / 2))];
+}
+
+/**
+ * The Transverse Mercator projection named in .PRJ text when it is not UTM (State Plane, e.g.
+ * NAD_1983_StatePlane_Maine_West_FIPS_1802_Feet), else null.  UTM stays with the rule above.
+ * Coordinates are in the .PRJ's linear unit (meters, US feet or international feet).
+ */
+export function transverseMercatorFromPrj(prjText) {
+  const t = prjText || '';
+  if (!/PROJECTION\["Transverse_Mercator"\]/i.test(t) || /UTM_Zone_\d/i.test(t)) return null;
+  const num = (re, dflt) => {
+    const m = re.exec(t);
+    const v = m ? parseFloat(m[1]) : NaN;
+    return Number.isFinite(v) ? v : dflt;
+  };
+  const param = (name, dflt) => num(new RegExp(`PARAMETER\\["${name}"\\s*,\\s*([-+0-9.eE]+)\\]`, 'i'), dflt);
+  const sph = /SPHEROID\["[^"]*"\s*,\s*([0-9.eE+]+)\s*,\s*([0-9.eE+]+)/i.exec(t);
+  const a = sph ? parseFloat(sph[1]) : 6378137.0;           // GRS 1980 if none.
+  const invF = sph ? parseFloat(sph[2]) : 298.257222101;
+  // The linear unit is the last UNIT of the PROJCS (the first one is the GEOGCS's degrees).
+  const units = [...t.matchAll(/UNIT\["[^"]*"\s*,\s*([0-9.eE+]+)\]/gi)];
+  const unit = units.length >= 2 ? parseFloat(units[units.length - 1][1]) : 1;
+  if (!(a > 0) || !(unit > 0)) return null;
+  const f = invF > 0 ? 1 / invF : 0;
+  const e2 = f * (2 - f);
+  const tm = {
+    a, e2, ep2: e2 / (1 - e2), e1: (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2)),
+    k0: param('Scale_Factor', 1), lon0: param('Central_Meridian', 0) * DEG, unit,
+    fe: param('False_Easting', 0) * unit, fn: param('False_Northing', 0) * unit,
+  };
+  tm.m0 = meridian(param('Latitude_Of_Origin', 0) * DEG, a, e2);
+  return tm;
+}
+
+/** Distance along the meridian from the equator to latitude phi (radians), in meters. */
+function meridian(phi, a, e2) {
+  return a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256) * phi
+    - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * phi)
+    + (15 * e2 * e2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * phi)
+    - (35 * e2 ** 3 / 3072) * Math.sin(6 * phi));
+}
+
+/** Transverse Mercator coordinates (in the .PRJ unit) to [lon, lat] in degrees. */
+export function tmToLatLon(x, y, tm) {
+  const { a, e2, ep2, e1, k0 } = tm;
+  const xm = x * tm.unit - tm.fe;
+  const m = tm.m0 + (y * tm.unit - tm.fn) / k0;
+  const mu = m / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256));
+  const phi1 = mu
+    + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu)
+    + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu)
+    + (151 * e1 ** 3 / 96) * Math.sin(6 * mu)
+    + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
+  const sin1 = Math.sin(phi1), cos1 = Math.cos(phi1), tan1 = Math.tan(phi1);
+  const c1 = ep2 * cos1 * cos1;
+  const t1 = tan1 * tan1;
+  const w = 1 - e2 * sin1 * sin1;
+  const n1 = a / Math.sqrt(w);
+  const r1 = a * (1 - e2) / (w * Math.sqrt(w));
+  const d = xm / (n1 * k0);
+  const lat = phi1 - (n1 * tan1 / r1) * (
+    d * d / 2
+    - (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * ep2) * d ** 4 / 24
+    + (61 + 90 * t1 + 298 * c1 + 45 * t1 * t1 - 252 * ep2 - 3 * c1 * c1) * d ** 6 / 720);
+  const lon = tm.lon0 + (
+    d
+    - (1 + 2 * t1 + c1) * d ** 3 / 6
+    + (5 - 2 * c1 + 28 * t1 - 3 * c1 * c1 + 8 * ep2 + 24 * t1 * t1) * d ** 5 / 120) / cos1;
+  return [lon / DEG, lat / DEG];
+}
+
+/** Lat/Lon (degrees) to Transverse Mercator [x, y] in the .PRJ unit. */
+export function latLonToTm(lat, lon, tm) {
+  const { a, e2, ep2, k0 } = tm;
+  const phi = lat * DEG;
+  const sinp = Math.sin(phi), cosp = Math.cos(phi), tanp = Math.tan(phi);
+  const n = a / Math.sqrt(1 - e2 * sinp * sinp);
+  const t = tanp * tanp;
+  const c = ep2 * cosp * cosp;
+  const aa = cosp * (lon * DEG - tm.lon0);
+  const x = k0 * n * (aa + (1 - t + c) * aa ** 3 / 6 + (5 - 18 * t + t * t + 72 * c - 58 * ep2) * aa ** 5 / 120);
+  const y = k0 * (meridian(phi, a, e2) - tm.m0 + n * tanp * (aa * aa / 2 + (5 - t + 9 * c + 4 * c * c) * aa ** 4 / 24
+    + (61 - 58 * t + t * t + 600 * c - 330 * ep2) * aa ** 6 / 720));
+  return [(x + tm.fe) / tm.unit, (y + tm.fn) / tm.unit];
 }
 
 /** True when (x, y) are UTM meters rather than Lat/Lon degrees. */

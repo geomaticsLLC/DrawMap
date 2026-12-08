@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator } from './geo.js?v=33';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=34';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -173,6 +173,7 @@ async function loadLayer(lc, box, whole, progress) {
     name: lc.name, displayName: lc.displayName, isLine: false, shapeType: shapeName,
     utmZone: utmZoneFromPrj(prj),
     webMercator: isWebMercatorPrj(prj),   // WGS_1984_Web_Mercator_Auxiliary_Sphere: always meters.
+    tm: transverseMercatorFromPrj(prj),   // State Plane (Transverse Mercator, not UTM): always the .PRJ unit.
     recordsRead: 0, symbolType: lc.symbolType, dbf: lc.files.dbf, cpg: lc.files.cpg, dbfHeader: null,
   };
   if (POINT_TYPES.includes(shapeType)) L.isLine = false;
@@ -210,7 +211,8 @@ async function loadLayer(lc, box, whole, progress) {
       r++;
       if (len >= 20 && POINT_TYPES.includes(vv.getInt32(c, true))) {
         let x = vv.getFloat64(c + 4, true), y = vv.getFloat64(c + 12, true);
-        if (L.webMercator) [x, y] = webMercatorToLatLon(x, y);
+        if (L.tm) [x, y] = tmToLatLon(x, y, L.tm);
+        else if (L.webMercator) [x, y] = webMercatorToLatLon(x, y);
         else if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
         if (x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY) {
           xy.push(x); xy.push(y); rec.push(r);
@@ -225,6 +227,7 @@ async function loadLayer(lc, box, whole, progress) {
   } else {
     const fileIsUtm = fileYmax > 90 && Math.abs(fileXmax) > 180;
     const nb = whole ? { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity }
+      : L.tm ? projectedBoxAround(box, (lat, lon) => latLonToTm(lat, lon, L.tm))
       : L.webMercator ? webMercatorBoxAround(box) : (fileIsUtm ? utmBoxAround(box, L.utmZone) : box);
     const est = Math.ceil((total - 100) / 16);
     const coords = new GrowF64(Math.min(est * 2, 2e7));
@@ -257,7 +260,8 @@ async function loadLayer(lc, box, whole, progress) {
         partStart.push(coords.n / 2);
         for (let i = s; i < e; i++) {
           let x = v.getFloat64(pts + 16 * i, true), y = v.getFloat64(pts + 16 * i + 8, true);
-          if (L.webMercator) [x, y] = webMercatorToLatLon(x, y);
+          if (L.tm) [x, y] = tmToLatLon(x, y, L.tm);
+          else if (L.webMercator) [x, y] = webMercatorToLatLon(x, y);
           else if (isUtm(x, y)) [x, y] = utmToLatLon(x, y, L.utmZone);
           coords.push(x); coords.push(y);
           if (x < minX) minX = x;
@@ -311,6 +315,26 @@ function utmBoxAround(box, zone) {
     }
   }
   return { minX: minX - 1, minY: minY - 1, maxX: maxX + 1, maxY: maxY + 1 };
+}
+
+/** The box, in a projection's own coordinates (State Plane), that encloses a Lat/Lon box (its
+ *  edges are curved there), plus 1% of its size (at least 10 units). */
+function projectedBoxAround(box, project) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const steps = 20;
+  for (let i = 0; i <= steps; i++) {
+    const fx = box.minX + (box.maxX - box.minX) * i / steps;
+    const fy = box.minY + (box.maxY - box.minY) * i / steps;
+    for (const [lat, lon] of [[box.minY, fx], [box.maxY, fx], [fy, box.minX], [fy, box.maxX]]) {
+      const [x, y] = project(lat, lon);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  const m = Math.max(10, 0.01 * Math.max(maxX - minX, maxY - minY));
+  return { minX: minX - m, minY: minY - m, maxX: maxX + m, maxY: maxY + m };
 }
 
 /** The Lat/Lon box around every feature (whole-file mode); at least 0.001 degree each way. */
