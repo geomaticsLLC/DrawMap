@@ -66,7 +66,9 @@ body {
 #lookupGroup { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 #lookupGroup[hidden], #toolbar .sep[hidden] { display: none; }
 #lookupGroup input { font: inherit; padding: 2px 4px; box-sizing: border-box; width: 125px; }
-#lookupGroup input.wide { width: 250px; }
+#lookupGroup input.wide { width: 175px; }
+/* Measure Dist and Route stay side by side when a narrow window wraps the row. */
+#toolbar .keep { display: inline-flex; align-items: center; gap: 2px; }
 
 /* Map */
 #mapArea {
