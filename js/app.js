@@ -8,9 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=41';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=41';
-import { geodeticDistance } from './geo.js?v=41';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=42';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=42';
+import { geodeticDistance } from './geo.js?v=42';
+import { polygonAreaSqMeters, areaText, parseLatLon } from './areatools.js?v=42';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -22,6 +23,7 @@ const SCALEBAR_MAX_MM = 40;
 const NORTH_ARROW_MM = 14;
 const FEET_PER_MILE = 5280;
 const MEASURE_PROMPT = 'Left-click successive points to measure distance.  Right-click or ESC to finish.';
+const AREA_PROMPT = 'Left-click the corners of the area.  Right-click or ESC to finish.';
 const ZOOM_PROMPT_1 = 'Window: left-click one corner of the window.  Esc or another button ends Window.';
 const ZOOM_PROMPT_2 = 'Window: right-click the opposite corner.  Esc or another button ends Window.';
 const DRAG_PROMPT = 'Drag: hold the left mouse button down and move the mouse to move the map.  Esc or another button ends Drag.';
@@ -39,11 +41,12 @@ const ui = {
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
   route: $('btnRoute'), routeBox: $('routeBox'),
+  area: $('btnArea'), latLon: $('btnLatLon'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=41', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=42', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -92,6 +95,10 @@ let renderBusy = false, renderingView = null, failedView = null;
 let idMode = false, idBusy = false;
 let measureMode = false, measurePoints = [], measureTotalFeet = 0;
 let measureMouse = null;              // Distance: mouse position for the rubber-band line, or null.
+let measureArea = false;              // True: measureMode is the Area tool (it shares Distance's mode).
+const AREA_FILL_COLOR = 'rgba(144,238,144,0.32)';  // Pale green, see-through.
+let goTo = null;                      // Lat, Lon: {lat, lon} of the pale yellow dot, or null.
+let lastLatText = '', lastLonText = '';
 const MEASURE_LINE_COLOR = 'rgb(0,100,0)';         // Dark green: the clicked segments.
 const MEASURE_BAND_COLOR = 'rgb(144,238,144)';     // Pale green: last point to the mouse.
 let dragMode = false;
@@ -238,6 +245,7 @@ async function loadLayers(c) {
 function resetMap() {
   setRouteMode(false);
   clearRoute();
+  goTo = null;                         // Lat, Lon dot.
   routeReady = false;
   routeLoadId++;
   ui.route.hidden = true;
@@ -333,7 +341,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.bookmarks, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.bookmarks, ...ui.pans]) b.disabled = !loaded;
   for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
   recordView();
@@ -441,7 +449,8 @@ function paint() {
   if (found) drawFound();
   if (highlight) drawHighlight();
   drawRoute();
-  drawMeasureLine();
+  drawMeasureLine();          // Distance and Area.
+  drawGoToDot();              // Lat, Lon.
   drawZoomWindow();
   if (!dragging) scheduleSaveLastView();
   const R = furnitureRect();
@@ -768,6 +777,7 @@ function drawMeasureLine() {
   });
   ctx.lineWidth = 2 * dpr;
   ctx.lineJoin = 'miter';
+  if (measureArea) drawAreaShape(pts);
   // Rubber band: pale green from the last point to the mouse (not while dragging the map).
   if (measureMouse && !dragging) {
     const last = pts[pts.length - 1];
@@ -792,6 +802,46 @@ function drawMeasureLine() {
     ctx.fill();
     ctx.stroke();
   }
+}
+
+/**
+ * Area: the shading (pale green, with the mouse as the next corner) and the dashed pale green
+ * line that closes the polygon: from the mouse to the first corner, or from the last corner when
+ * the mouse is off the map.  The rubber band and the dark green sides are drawn as for Distance.
+ */
+function drawAreaShape(pts) {
+  const haveMouse = measureMouse && !dragging;
+  const shape = haveMouse ? [...pts, measureMouse] : pts;
+  if (shape.length >= 3) {
+    ctx.fillStyle = AREA_FILL_COLOR;
+    ctx.beginPath();
+    shape.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.fill();
+  }
+  const from = haveMouse && pts.length >= 2 ? measureMouse : !haveMouse && pts.length >= 3 ? pts[pts.length - 1] : null;
+  if (from) {
+    ctx.strokeStyle = MEASURE_BAND_COLOR;
+    ctx.setLineDash([6 * dpr, 4 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(pts[0].x, pts[0].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+/** Lat, Lon: the pale see-through yellow dot. */
+function drawGoToDot() {
+  if (!goTo) return;
+  const s = toScreen(goTo.lon, goTo.lat), r = 8 * dpr;
+  ctx.beginPath();
+  ctx.ellipse(s.x + dragOffset.x, s.y + dragOffset.y, r, r, 0, 0, 2 * Math.PI);
+  ctx.fillStyle = 'rgba(255,255,0,0.5)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(190,160,0,0.7)';
+  ctx.lineWidth = dpr;
+  ctx.stroke();
 }
 
 function drawZoomWindow() {
@@ -1024,13 +1074,14 @@ function setMeasureMode(on) {
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
   measureMode = on;
-  ui.measure.setAttribute('aria-pressed', String(on));
+  ui.measure.setAttribute('aria-pressed', String(on && !measureArea));
+  ui.area.setAttribute('aria-pressed', String(on && measureArea));
   measurePoints = [];
   measureTotalFeet = 0;
   measureMouse = null;
   ui.measureBox.value = '';
   ui.measureBox.hidden = true;
-  showPrompt(on ? MEASURE_PROMPT : '');
+  showPrompt(on ? (measureArea ? AREA_PROMPT : MEASURE_PROMPT) : '');
   setCursor();
   invalidate();
 }
@@ -1054,11 +1105,75 @@ function feetAndMiles(feet) {
   return `${Math.round(feet).toLocaleString()} ft (${mi} mi.)`;
 }
 
+/** Area: the number of corners and the area of the clicked corners in sq ft, acres and sq mi. */
+function showAreaText() {
+  if (measurePoints.length < 3) { ui.measureBox.hidden = true; return; }
+  const sqFt = polygonAreaSqMeters(measurePoints) / 0.09290304;
+  ui.measureBox.value = `Corners: ${measurePoints.length}    Area:  ${areaText(sqFt)}`;
+  ui.measureBox.hidden = false;
+  ui.measureBox.style.top = (ui.prompt.offsetTop + ui.prompt.offsetHeight + 8) + 'px';
+}
+
+/** Distance (area false) or Area (true) chosen in the Tools list: on, switch, or off. */
+function toggleMeasure(area) {
+  closeToolsMenu();
+  if (!data) return;
+  if (measureMode && measureArea === area) { setMeasureMode(false); return; }
+  measureArea = area;
+  setMeasureMode(true);
+}
+
+// ---- Lat, Lon: go to a latitude and longitude ----
+function askLatLon() {
+  closeToolsMenu();
+  if (!data) return;
+  const dlg = $('latLonDlg'), latBox = $('latText'), lonBox = $('lonText'), note = $('latLonNote');
+  const frame = data.searchBox, western = frame.maxX < 0;
+  $('latLonHelp').textContent = 'Decimal degrees, for example 44.3106 and -69.7795.' +
+    (western ? '  The minus sign on the longitude may be left out.' : '');
+  latBox.value = lastLatText;
+  lonBox.value = lastLonText;
+  note.textContent = '';
+  for (const b of [latBox, lonBox]) b.onkeydown = (e) => e.stopPropagation();   // Typing here is not a map shortcut.
+  $('latLonCancel').onclick = () => dlg.close('cancel');
+  $('latLonGo').onclick = (e) => {
+    const r = parseLatLon(latBox.value, lonBox.value, western);
+    if (r.error) { e.preventDefault(); note.textContent = r.error; return; }
+    if (r.lat < frame.minY || r.lat > frame.maxY || r.lon < frame.minX || r.lon > frame.maxX) {
+      e.preventDefault();
+      note.textContent = `Lat ${r.lat.toFixed(6)}, Lon ${r.lon.toFixed(6)} is outside the map (Lat ${frame.minY.toFixed(4)} to ` +
+        `${frame.maxY.toFixed(4)}, Lon ${frame.minX.toFixed(4)} to ${frame.maxX.toFixed(4)}).`;
+      return;
+    }
+    dlg.onclose = () => {
+      if (dlg.returnValue !== 'ok') return;
+      lastLatText = latBox.value.trim();
+      lastLonText = lonBox.value.trim();
+      goToLatLon(r.lat, r.lon);
+    };
+  };
+  dlg.onclose = null;
+  dlg.returnValue = '';
+  dlg.showModal();
+  latBox.select();
+}
+
+/** Center the map on (lat, lon) at the current scale and mark it with the pale yellow dot. */
+function goToLatLon(lat, lon) {
+  goTo = { lat, lon };
+  centerLon = lon;
+  centerLat = lat;
+  setZoom(zoomFactor);                 // Records the view (for <Prev) and redraws.
+  setStatus(`Go to:  Lat ${lat.toFixed(6)}  Lon ${lon.toFixed(6)}`);
+}
+
 function addMeasurePoint(p) {
   if (mapScale <= 0) return;
   const pt = screenToLatLon(p);
   measurePoints.push(pt);
-  if (measurePoints.length >= 2) {
+  if (measureArea) {
+    showAreaText();
+  } else if (measurePoints.length >= 2) {
     const a = measurePoints[measurePoints.length - 2];
     const feet = geodeticDistance(a.lat, a.lon, pt.lat, pt.lon) / 0.3048;
     measureTotalFeet += feet;
@@ -1108,7 +1223,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=41', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=42', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1508,6 +1623,7 @@ document.addEventListener('keydown', (e) => {
   else if (dragMode) setDragMode(false);
   else if (routeMode || routeInfo || routeStart) escapeRoute();
   else if (found) clearFound();
+  else if (goTo) { goTo = null; invalidate(); }          // Lat, Lon dot.
   else return;
   e.preventDefault();
 });
@@ -1525,7 +1641,9 @@ for (const b of ui.pans) {
   b.onclick = () => pan(dx, dy);
 }
 ui.id.onclick = () => { if (data && !idBusy) setIdMode(!idMode); };
-ui.measure.onclick = () => { closeToolsMenu(); if (data) setMeasureMode(!measureMode); };
+ui.measure.onclick = () => toggleMeasure(false);
+ui.area.onclick = () => toggleMeasure(true);
+ui.latLon.onclick = askLatLon;
 ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMode(!routeMode); };
 // ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
 // other toolbar button.
@@ -1536,7 +1654,7 @@ $('toolbar').addEventListener('click', (e) => {
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
   // Route ends with ID, Distance, Window or Drag (zooming and panning keep it on).
-  if (routeMode && [ui.id, ui.measure, ui.zoomWindow, ui.drag].includes(b)) setRouteMode(false);
+  if (routeMode && [ui.id, ui.measure, ui.area, ui.zoomWindow, ui.drag].includes(b)) setRouteMode(false);
 });
 
 // ---- Last view (restored at the next visit) ----
@@ -1836,7 +1954,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=41');
+    const m = await import('./testhooks.js?v=42');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

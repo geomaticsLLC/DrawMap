@@ -9,7 +9,12 @@ the same tools as the Windows DrawMap:
 - Full Extent, Zoom In, Zoom Out, Window (zoom to a window), Drag
 - the pan buttons, mouse-wheel zoom and dragging
 - ID, which shows a feature's DBF record
-- Distance
+- Distance: segment and total distances in feet and miles
+- Area: click the corners of a polygon; its area is shown in square feet, acres and square miles
+  (on the ellipsoid, using an equal-area projection)
+- Lat, Lon: type a latitude and longitude and **Go to** centers the map there at the same
+  scale, with a pale yellow dot (Esc removes it). West longitudes may be typed without the minus
+  sign on a map in the western hemisphere.
 - a scale bar and a north arrow
 - a legend with a check box in front of each layer: a click turns the layer off or on, and the
   choice is remembered in this browser (like the bookmarks) for each data folder
@@ -130,6 +135,7 @@ until Esc or the next Find. Each index is built from its .DBF file at its first 
 | `js/app.js` | Toolbar, map view, mouse and keyboard, ID, Measure, Window, Drag, scale bar, north arrow. |
 | `js/worker.js` | Reads the Shape files, draws the map image, finds features for ID, and reads DBF records. Runs in a Web Worker so the page stays responsive. |
 | `js/config.js` | Reads `DrawMap_LinesAndPoints.cfg`, with the same keys and checks as the Windows program. |
+| `js/areatools.js` | The Area tool's area calculation and reading a latitude and longitude for Lat, Lon (the same as `MainForm.AreaLatLon.vb`). |
 | `js/geo.js` | UTM, Web Mercator and State Plane (Transverse Mercator from the `.prj`) to Lat/Lon, and geodetic distance. These give the same results as DataService2. |
 | `js/sources.js` | Folder access, remembering the folder between visits, and reading the sample data. |
 | `data/<name>/` | Public sample data sets; `files.json` lists the files (written by `tools/make-manifest.ps1`). |
