@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=56';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=56';
-import { geodeticDistance } from './geo.js?v=56';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=56';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=57';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=57';
+import { geodeticDistance } from './geo.js?v=57';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=57';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=56', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=57', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -1341,7 +1341,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=56', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=57', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1821,7 +1821,7 @@ for (const b of ui.pans) {
   const [dx, dy] = b.dataset.pan.split(',').map(Number);
   b.onclick = () => pan(dx, dy);
 }
-ui.id.onclick = () => { if (data && !idBusy) setIdMode(!idMode); };
+ui.id.onclick = () => { closeToolsMenu(); if (data && !idBusy) setIdMode(!idMode); };
 ui.measure.onclick = () => toggleMeasure(false);
 ui.area.onclick = () => toggleMeasure(true);
 ui.latLon.onclick = askLatLon;
@@ -1830,7 +1830,7 @@ ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMod
 // other toolbar button.
 $('toolbar').addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (!b) return;
+  if (!b || b === ui.tools) return;    // Opening the Tools list keeps the tool that is on (ID is in it).
   if (b !== ui.id && idMode) setIdMode(false);
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
@@ -2157,7 +2157,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=56');
+    const m = await import('./testhooks.js?v=57');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

@@ -8,7 +8,7 @@ the same tools as the Windows DrawMap:
 
 - Full Extent, Zoom In, Zoom Out, Window (zoom to a window), Drag
 - the pan buttons, mouse-wheel zoom and dragging
-- ID, which shows a feature's DBF record
+- ID (at the bottom of the **Tools** menu), which shows a feature's DBF record; choose ID again or press Esc to stop
 - Find Street (on the **Tools** menu): type a street name, or part of one, and press Enter. One
   match zooms straight to it; several are listed, and a click on a row zooms there. The street
   is highlighted in yellow until Esc or the next Find.
@@ -22,17 +22,17 @@ the same tools as the Windows DrawMap:
 - Bookmarks (on the **Tools** menu): save the current map view under a name and zoom back to it
   later with one click. Bookmarks are kept between sessions, so they are still there the next
   time you open the page (see [Bookmarks](#bookmarks-saved-map-views) below).
-- Google Map (on the **Tools** menu): opens Google Maps in a new tab at the center of the map, at
+- Launch Google Map (on the **Tools** menu): opens Google Maps in a new tab at the center of the map, at
   about the same scale. Google uses whole zoom levels only, so its scale is within about 1.4
   times DrawMap's. This sends the map center to Google; nothing else leaves your computer.
   To come back to where you are in Google Maps, see
   [Copying a location from Google Maps](#copying-a-location-from-google-maps) below.
 - Find Route (when the data has a road network): the fastest route between two clicked points; each
   further click adds a leg, listed with its streets and the running total in miles. Esc removes it.
-- Distance: segment and total distances in feet and miles
-- Area: click the corners of a polygon; its area is shown in square feet, acres and square miles
+- Measure Distance: segment and total distances in feet and miles
+- Measure Area: click the corners of a polygon; its area is shown in square feet, acres and square miles
   (on the ellipsoid, using an equal-area projection)
-- Lat, Lon: type a latitude and longitude and **Go to** centers the map there at the same
+- Go to Lat Lon: type a latitude and longitude and **Go to** centers the map there at the same
   scale, with a pale yellow dot (Esc removes it); the point may be outside the map. Latitude up to
   45 and longitude 65 to 72 west are accepted; the minus sign on the longitude may be left out.
 - a scale bar and a north arrow
@@ -121,14 +121,14 @@ Bookmarks are kept between sessions:
 ### Copying a location from Google Maps
 
 Both versions (web and Windows) can take a location back from Google Maps through
-**Tools ▾ → Lat, Lon…**. There are two ways to copy it in Google Maps:
+**Tools ▾ → Go to Lat Lon…**. There are two ways to copy it in Google Maps:
 
 **A point on the map (keeps DrawMap's scale)**
 
 1. Right-click the spot on the Google map.
 2. The first line of the menu is its latitude and longitude, for example `43.49260, -70.45340`.
    Click that line: Google copies it ("Copied to clipboard").
-3. In DrawMap, open **Tools ▾ → Lat, Lon…**, click in **Latitude**, press **Ctrl+V** and click
+3. In DrawMap, open **Tools ▾ → Go to Lat Lon…**, click in **Latitude**, press **Ctrl+V** and click
    **Go to**. The map centers on that spot at its current scale.
 
 **The center of Google's view (takes Google's scale)**
@@ -136,7 +136,7 @@ Both versions (web and Windows) can take a location back from Google Maps throug
 1. Click once in the browser's address bar (it selects the whole address) and press **Ctrl+C**.
    The address looks like `https://www.google.com/maps/@43.4926,-70.4534,15z/...`; `15z` is
    Google's zoom level.
-2. In DrawMap, open **Tools ▾ → Lat, Lon…**, click in **Latitude**, press **Ctrl+V** and click
+2. In DrawMap, open **Tools ▾ → Go to Lat Lon…**, click in **Latitude**, press **Ctrl+V** and click
    **Go to**. The map centers on Google's center and takes its scale.
 
 Notes:
