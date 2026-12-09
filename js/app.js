@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=43';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=43';
-import { geodeticDistance } from './geo.js?v=43';
-import { polygonAreaSqMeters, areaText, parseLatLon } from './areatools.js?v=43';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=44';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=44';
+import { geodeticDistance } from './geo.js?v=44';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=44';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=43', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=44', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -1129,23 +1129,16 @@ function askLatLon() {
   closeToolsMenu();
   if (!data) return;
   const dlg = $('latLonDlg'), latBox = $('latText'), lonBox = $('lonText'), note = $('latLonNote');
-  const frame = data.searchBox, western = frame.maxX < 0;
-  $('latLonHelp').textContent = 'Decimal degrees, for example 44.3106 and -69.7795.' +
-    (western ? '  The minus sign on the longitude may be left out.' : '');
+  $('latLonHelp').textContent = `Decimal degrees, for example 44.3106 and -69.7795.  Latitude up to ${MAX_LAT}; ` +
+    `longitude ${MIN_WEST} to ${MAX_WEST} west (the minus sign may be left out).  The point may be outside the map.`;
   latBox.value = lastLatText;
   lonBox.value = lastLonText;
   note.textContent = '';
   for (const b of [latBox, lonBox]) b.onkeydown = (e) => e.stopPropagation();   // Typing here is not a map shortcut.
   $('latLonCancel').onclick = () => dlg.close('cancel');
   $('latLonGo').onclick = (e) => {
-    const r = parseLatLon(latBox.value, lonBox.value, western);
+    const r = parseLatLon(latBox.value, lonBox.value);
     if (r.error) { e.preventDefault(); note.textContent = r.error; return; }
-    if (r.lat < frame.minY || r.lat > frame.maxY || r.lon < frame.minX || r.lon > frame.maxX) {
-      e.preventDefault();
-      note.textContent = `Lat ${r.lat.toFixed(6)}, Lon ${r.lon.toFixed(6)} is outside the map (Lat ${frame.minY.toFixed(4)} to ` +
-        `${frame.maxY.toFixed(4)}, Lon ${frame.minX.toFixed(4)} to ${frame.maxX.toFixed(4)}).`;
-      return;
-    }
     dlg.onclose = () => {
       if (dlg.returnValue !== 'ok') return;
       lastLatText = latBox.value.trim();
@@ -1225,7 +1218,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=43', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=44', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2019,7 +2012,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=43');
+    const m = await import('./testhooks.js?v=44');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

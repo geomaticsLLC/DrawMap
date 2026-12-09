@@ -15,8 +15,8 @@ the same tools as the Windows DrawMap:
 - Area: click the corners of a polygon; its area is shown in square feet, acres and square miles
   (on the ellipsoid, using an equal-area projection)
 - Lat, Lon: type a latitude and longitude and **Go to** centers the map there at the same
-  scale, with a pale yellow dot (Esc removes it). West longitudes may be typed without the minus
-  sign on a map in the western hemisphere.
+  scale, with a pale yellow dot (Esc removes it); the point may be outside the map. Latitude up to
+  45 and longitude 65 to 72 west are accepted; the minus sign on the longitude may be left out.
 - a scale bar and a north arrow
 - a legend with a check box in front of each layer: a click turns the layer off or on, and the
   choice is remembered in this browser (like the bookmarks) for each data folder

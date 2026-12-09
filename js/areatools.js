@@ -36,6 +36,9 @@ export function areaText(sqFt) {
   return `${Math.round(sqFt).toLocaleString()} sq ft    ${f2(sqFt / 43560)} ac    ${f2(sqFt / 27878400)} sq mi`;
 }
 
+// The accepted latitudes and longitudes (degrees; longitudes west).  Same as MainForm.AreaLatLon.vb.
+export const MAX_LAT = 45, MIN_WEST = 65, MAX_WEST = 72;
+
 const DEGREES = /^([NSEW])?\s*([+-])?\s*(\d+(?:\.\d*)?|\.\d+)\s*°?\s*([NSEW])?$/i;
 
 /** A number of degrees; the positive/negative letters set the sign.  Null if it is not one. */
@@ -55,10 +58,11 @@ function parseDegrees(text, positive, negative) {
 /**
  * Read a latitude and a longitude in decimal degrees.  A letter N, S, E or W before or after a
  * number gives its sign.  Both may be typed in the latitude box ("44.31, -69.78") with the
- * longitude box left empty.  westernMap: a longitude typed without a sign or letter is west.
- * Returns {lat, lon} or {error}.
+ * longitude box left empty.  A longitude typed without a sign or letter is west.  The latitude must
+ * be MAX_LAT or less and the longitude MIN_WEST to MAX_WEST degrees west; the point may be outside
+ * the map.  Returns {lat, lon} or {error}.
  */
-export function parseLatLon(latText, lonText, westernMap) {
+export function parseLatLon(latText, lonText) {
   latText = (latText || '').trim();
   lonText = (lonText || '').trim();
   if (!lonText) {
@@ -72,8 +76,8 @@ export function parseLatLon(latText, lonText, westernMap) {
   const lo = parseDegrees(lonText, 'E', 'W');
   if (!lo) return { error: 'The longitude is not a number in decimal degrees.' };
   let lon = lo.value;
-  if (westernMap && !lo.signed && lon > 0) lon = -lon;   // West without the minus sign.
-  if (la.value < -90 || la.value > 90) return { error: 'The latitude must be between -90 and 90.' };
-  if (lon < -180 || lon > 180) return { error: 'The longitude must be between -180 and 180.' };
+  if (!lo.signed && lon > 0) lon = -lon;                 // West without the minus sign.
+  if (la.value < -90 || la.value > MAX_LAT) return { error: `The latitude must be ${MAX_LAT} or less.` };
+  if (lon < -MAX_WEST || lon > -MIN_WEST) return { error: `The longitude must be ${MIN_WEST} to ${MAX_WEST} west (-${MAX_WEST} to -${MIN_WEST}).` };
   return { lat: la.value, lon };
 }

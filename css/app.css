@@ -214,3 +214,5 @@ dialog .buttons button { font: inherit; min-width: 75px; padding: 3px 10px; }
 #lookupTable tbody tr:hover { background: #e3eefa; }
 #lookupTable tbody tr.sel { background: #cce4f7; }
 #lookupNote { font-size: 12px; color: #555; }
+/* Toolbar: a small blank spacer (a dummy button) after the pan buttons. */
+#toolbar button.spacer { visibility: hidden; width: 16px; min-width: 16px; padding: 0; }
