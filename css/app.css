@@ -153,6 +153,7 @@ body {
   user-select: text;
 }
 #routeBox[hidden] { display: none; }
+#routeBox hr { border: 0; border-top: 1px solid #767676; margin: 4px 0; }
 
 /* Start panel */
 #startPanel {

@@ -3,8 +3,8 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=42';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=42';
+import { HttpFolder, folderFromFileList } from './sources.js?v=43';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=43';
 
 export function install(app) {
   const t = {
@@ -124,9 +124,8 @@ export function install(app) {
     /** Route state: whether the network is ready, and the route shown (numbers only). */
     routeState() {
       const s = app.getState();
-      const i = s.routeInfo;
-      return { ready: s.routeReady, mode: s.routeMode, startSet: !!s.routeStart,
-        route: i ? { found: i.found, meters: +i.meters.toFixed(1), seconds: +i.seconds.toFixed(1), steps: i.steps.length } : null };
+      const legs = s.routeLegs.map((i) => ({ found: i.found, meters: +i.meters.toFixed(1), seconds: +i.seconds.toFixed(1), steps: i.steps.length }));
+      return { ready: s.routeReady, mode: s.routeMode, startSet: !!s.routeStart, legs, route: legs[0] || null };
     },
     /** Screen position (CSS pixels on the canvas) of a {lat, lon} point, for test clicks. */
     screenPoint(p) {

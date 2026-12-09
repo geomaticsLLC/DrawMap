@@ -9,6 +9,8 @@ the same tools as the Windows DrawMap:
 - Full Extent, Zoom In, Zoom Out, Window (zoom to a window), Drag
 - the pan buttons, mouse-wheel zoom and dragging
 - ID, which shows a feature's DBF record
+- Route (when the data has a road network): the fastest route between two clicked points; each
+  further click adds a leg, listed with its streets and the running total in miles. Esc removes it.
 - Distance: segment and total distances in feet and miles
 - Area: click the corners of a polygon; its area is shown in square feet, acres and square miles
   (on the ellipsoid, using an equal-area projection)
