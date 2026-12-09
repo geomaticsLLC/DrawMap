@@ -41,6 +41,18 @@ the same tools as the Windows DrawMap:
 - the map view is remembered: the next visit opens on the area shown when the page was closed
   (Full Extent shows the whole map)
 
+The toolbar has Full Extent, Zoom In, Zoom Out, the pan buttons, &lt;Prev, Next&gt;, Window, Drag,
+**Tools ▾** and Open Folder. The **Tools ▾** list has four groups, separated by lines:
+
+1. Find Street…, Find Intersection…, Find Address…, Find Route
+2. Go to Lat Lon…, Measure Distance, Measure Area
+3. Launch Google Map, Bookmarks ▸
+4. ID
+
+A tool that stays on (Find Route, Measure Distance, Measure Area, ID) shows as pressed in the
+list. Opening the list keeps it on, so choosing it again turns it off; Esc or another toolbar
+button also ends it.
+
 ## Privacy
 
 The page is plain HTML and JavaScript and has no server. When you open a folder, your browser
@@ -220,7 +232,7 @@ LAYER2_LOOKUP_SUFFIX=Suffix
 | `js/app.js` | Toolbar, map view, mouse and keyboard, ID, Measure, Window, Drag, scale bar, north arrow. |
 | `js/worker.js` | Reads the Shape files, draws the map image, finds features for ID, and reads DBF records. Runs in a Web Worker so the page stays responsive. |
 | `js/config.js` | Reads `DrawMap_LinesAndPoints.cfg`, with the same keys and checks as the Windows program. |
-| `js/areatools.js` | The Area tool's area calculation and reading a latitude and longitude for Lat, Lon (the same as `MainForm.AreaLatLon.vb`). |
+| `js/areatools.js` | The Measure Area tool's area calculation and reading a latitude and longitude (or a Google Maps address) for Go to Lat Lon (the same as `MainForm.AreaLatLon.vb`). |
 | `js/geo.js` | UTM, Web Mercator and State Plane (Transverse Mercator from the `.prj`) to Lat/Lon, and geodetic distance. These give the same results as DataService2. |
 | `js/sources.js` | Folder access, remembering the folder between visits, and reading the sample data. |
 | `data/<name>/` | Public sample data sets; `files.json` lists the files (written by `tools/make-manifest.ps1`). |
