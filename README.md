@@ -25,8 +25,8 @@ the same tools as the Windows DrawMap:
 - Google Map (on the **Tools** menu): opens Google Maps in a new tab at the center of the map, at
   about the same scale. Google uses whole zoom levels only, so its scale is within about 1.4
   times DrawMap's. This sends the map center to Google; nothing else leaves your computer.
-  To come back to where you are in Google Maps, copy its address bar and paste it into the
-  Latitude box of **Lat, Lon…**: DrawMap moves to Google's center and takes its scale.
+  To come back to where you are in Google Maps, see
+  [Copying a location from Google Maps](#copying-a-location-from-google-maps) below.
 - Find Route (when the data has a road network): the fastest route between two clicked points; each
   further click adds a leg, listed with its streets and the running total in miles. Esc removes it.
 - Distance: segment and total distances in feet and miles
@@ -117,6 +117,36 @@ Bookmarks are kept between sessions:
 |---|---|
 | Windows | `DrawMap_Bookmarks.txt` in `WORKING_FOLDER`, or in the program's folder if `WORKING_FOLDER` is not set. It is a plain text file with one bookmark per line: the name, then the lower-left and upper-right corners in longitude and latitude, separated by tabs. |
 | Web | This browser's local storage. Each data folder has its own list. Another browser or computer has its own bookmarks. Clearing the browser's site data deletes them. |
+
+### Copying a location from Google Maps
+
+Both versions (web and Windows) can take a location back from Google Maps through
+**Tools ▾ → Lat, Lon…**. There are two ways to copy it in Google Maps:
+
+**A point on the map (keeps DrawMap's scale)**
+
+1. Right-click the spot on the Google map.
+2. The first line of the menu is its latitude and longitude, for example `43.49260, -70.45340`.
+   Click that line: Google copies it ("Copied to clipboard").
+3. In DrawMap, open **Tools ▾ → Lat, Lon…**, click in **Latitude**, press **Ctrl+V** and click
+   **Go to**. The map centers on that spot at its current scale.
+
+**The center of Google's view (takes Google's scale)**
+
+1. Click once in the browser's address bar (it selects the whole address) and press **Ctrl+C**.
+   The address looks like `https://www.google.com/maps/@43.4926,-70.4534,15z/...`; `15z` is
+   Google's zoom level.
+2. In DrawMap, open **Tools ▾ → Lat, Lon…**, click in **Latitude**, press **Ctrl+V** and click
+   **Go to**. The map centers on Google's center and takes its scale.
+
+Notes:
+
+- Do not use Google's **Share** button: its short `maps.app.goo.gl` link does not hold the
+  location, and DrawMap says so.
+- In satellite view the address holds a height instead of a zoom level, so DrawMap moves there
+  but keeps its own scale.
+- In the Google Maps phone app, touch and hold a spot: its coordinates appear in the search box
+  at the top, and a tap on them in the panel below copies them.
 
 ### Find a name (LOOKUP_FIELDS)
 
