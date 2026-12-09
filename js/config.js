@@ -23,6 +23,14 @@
 //                          that start with the text first, then the others).
 //   LAYERn_LOOKUP_ORDER    Position of the box among the Find boxes, 1 = leftmost (default: the
 //                          layer number).
+//   LAYERn_LOOKUP_SUFFIX   A street suffix field (e.g. SUFFIX) searched together with the first
+//                          search field: "MAIN ST" finds StreetName MAIN with Suffix ST.  It must
+//                          also be in LOOKUP_FIELDS.  The box gets the List suffix button.
+//   STREET_SUFFIX_FILE     A CSV file with columns SUFFIX and FULL (e.g. ST,STREET).  Find Street
+//                          and Find Address get a List suffix button that lists it and puts the
+//                          chosen suffix in the text; a FULL name typed (MAIN STREET) is searched
+//                          as its suffix (MAIN ST).  Only the file name counts (looked for like
+//                          the layers).
 //   LAYERn_ADDRESS_RANGES  Line layers: the four house-number fields, left from, left to, right
 //                          from, right to (e.g. L_ADD_FROM,L_ADD_TO,R_ADD_FROM,R_ADD_TO).  Adds a
 //                          Find Address item: "25 MAIN ST, AUGUSTA" puts a dot at number 25.
@@ -53,8 +61,8 @@ const ROUTING_KEYS = ['ROADS_SHAPEFILE', 'GRAPH_FILE', 'SPEED_FIELD', 'ONEWAY_FI
   'ONEWAY_BACKWARD', 'CLASS_FIELD', 'NAME_FIELDS', 'EXCLUDED_CLASSES', 'PENALTY_CLASSES', 'PENALTY_FACTOR',
   'DEFAULT_SPEED_MPH', 'SNAP_TOLERANCE_M', 'TEST_ROUTES'];
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
-  'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR', ...ROUTING_KEYS];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT|_ADDRESS_RANGES|_ADDRESS_STREET|_ADDRESS_TOWN|_ADDRESS_LABEL|_ADDRESS_ORDER)?$/i;
+  'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR', 'STREET_SUFFIX_FILE', ...ROUTING_KEYS];
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT|_LOOKUP_SUFFIX|_ADDRESS_RANGES|_ADDRESS_STREET|_ADDRESS_TOWN|_ADDRESS_LABEL|_ADDRESS_ORDER)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -149,14 +157,83 @@ export function parseConfig(text) {
     }
     cfg.routing = { graphName: graphPath.split(/[\\/]/).pop(), penaltyFactor };
   }
+  // STREET_SUFFIX_FILE: the suffix list's file name ('' = none).
+  cfg.suffixFile = value('STREET_SUFFIX_FILE').split(/[\\/]/).pop();
   return cfg;
+}
+
+/**
+ * The STREET_SUFFIX_FILE CSV: a header row naming the columns SUFFIX and FULL (any order, case
+ * ignored; other columns are ignored; with only two columns, the one that is not SUFFIX is the
+ * full name whatever it is called), then one suffix per row.  Values may be in double quotes.
+ * Returns {list: [{suffix, full}] in file order (upper case), error: ''}.
+ */
+export function parseSuffixCsv(text) {
+  const rows = text.split(/\r\n|\r|\n/).filter((l) => l.trim().length > 0).map(splitCsvLine);
+  if (rows.length === 0) return { list: [], error: 'the file is empty.' };
+  const head = rows[0].map((h) => h.trim().toUpperCase());
+  const s = head.indexOf('SUFFIX');
+  let f = head.indexOf('FULL');
+  if (f < 0 && s >= 0 && head.length === 2) f = 1 - s;   // Two columns: the other one is the full name, whatever its name.
+  if (s < 0 || f < 0) return { list: [], error: 'the first row must name the columns SUFFIX and FULL.' };
+  const list = [], seen = new Set();
+  for (const r of rows.slice(1)) {
+    const suffix = (r[s] || '').trim().toUpperCase(), full = (r[f] || '').trim().toUpperCase();
+    if (!suffix || seen.has(suffix + '\t' + full)) continue;
+    seen.add(suffix + '\t' + full);
+    list.push({ suffix, full });
+  }
+  return { list, error: list.length ? '' : 'it has no rows after the header.' };
+}
+
+/** One CSV line: comma-separated, "quoted" values may hold commas and "" for a quote. */
+function splitCsvLine(line) {
+  const out = [];
+  let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+/**
+ * Put a chosen suffix in typed street text: the last word of the street part (before a comma) is
+ * replaced when it is already a suffix or FULL name from the list, else the suffix is added.
+ * "25 MAIN STREET, AUGUSTA" + ST -> "25 MAIN ST, AUGUSTA".
+ */
+export function applySuffix(text, suffix, list) {
+  const comma = text.indexOf(',');
+  const street = (comma >= 0 ? text.slice(0, comma) : text).trim(), rest = comma >= 0 ? text.slice(comma) : '';
+  const words = street.split(/\s+/).filter((w) => w.length > 0);
+  const known = (w) => list.some((x) => x.suffix === w.toUpperCase() || x.full === w.toUpperCase());
+  if (words.length > 1 && known(words[words.length - 1])) words[words.length - 1] = suffix; else words.push(suffix);
+  return words.join(' ') + rest;
+}
+
+/** A FULL name at the end of the street part is searched as its suffix: "MAIN STREET" -> "MAIN ST". */
+export function fullToSuffix(text, list) {
+  const comma = text.indexOf(',');
+  const street = (comma >= 0 ? text.slice(0, comma) : text).trim(), rest = comma >= 0 ? text.slice(comma) : '';
+  const words = street.split(/\s+/).filter((w) => w.length > 0);
+  if (words.length < 2) return text;
+  const last = words[words.length - 1].toUpperCase();
+  if (list.some((x) => x.suffix === last)) return text;          // Already a suffix (ST, or CT that is also a FULL elsewhere).
+  const hit = list.find((x) => x.full === last);
+  if (!hit) return text;
+  words[words.length - 1] = hit.suffix;
+  return words.join(' ') + rest;
 }
 
 function readLayer(n, value, errors) {
   const key = `LAYER${n}`;
   const layer = {
     number: n, name: key, shapePath: value(key), symbolType: 'DOT', symbolTypeGiven: false,
-    symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [], lookupSearch: [], lookupSort: [], lookupLabel: '', lookupOrder: n,
+    symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [], lookupSearch: [], lookupSort: [], lookupLabel: '', lookupOrder: n, lookupSuffix: '',
     address: null,   // Find Address: {ranges: [4 fields], street: [fields], town: field or '', label, order}
   };
   const fieldList = (k) => {
@@ -178,6 +255,11 @@ function readLayer(n, value, errors) {
     layer.lookupSort = fieldList('_LOOKUP_SORT');
     const notListed = layer.lookupSort.filter((s) => !layer.lookupFields.some((f) => f.toUpperCase() === s.toUpperCase()));
     if (notListed.length > 0) errors.push(`${key}_LOOKUP_SORT fields must also be in ${key}_LOOKUP_FIELDS (not there: ${notListed.join(', ')}).`);
+    const suffix = fieldList('_LOOKUP_SUFFIX');
+    if (suffix.length > 1) errors.push(`${key}_LOOKUP_SUFFIX must be one field.`);
+    else if (suffix.length === 1 && !layer.lookupFields.some((f) => f.toUpperCase() === suffix[0].toUpperCase())) {
+      errors.push(`${key}_LOOKUP_SUFFIX field must also be in ${key}_LOOKUP_FIELDS (not there: ${suffix[0]}).`);
+    } else if (suffix.length === 1) layer.lookupSuffix = suffix[0];
     layer.lookupLabel = value(`${key}_LOOKUP_LABEL`) || layer.lookupFields[0];
     const order = value(`${key}_LOOKUP_ORDER`);
     if (order.length > 0) {

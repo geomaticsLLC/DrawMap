@@ -42,7 +42,7 @@
     {
         "name":  "DrawMap_LinesAndPoints.txt",
         "kind":  "file",
-        "size":  2282
+        "size":  2369
     },
     {
         "name":  "General_Zones.dbf",
@@ -93,6 +93,11 @@
         "name":  "Maine_geodeticControlPts.shx",
         "kind":  "file",
         "size":  78156
+    },
+    {
+        "name":  "ME_E911ROADS Suffix Values.csv",
+        "kind":  "file",
+        "size":  1140
     },
     {
         "name":  "ME_E911ROADS.DBF",

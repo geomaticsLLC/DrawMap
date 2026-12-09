@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=47';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=47';
-import { geodeticDistance } from './geo.js?v=47';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=47';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=48';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=48';
+import { geodeticDistance } from './geo.js?v=48';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=48';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=47', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=48', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -189,6 +189,18 @@ async function openFolder(folder) {
   if (c.routing) {
     const g = await findShapeFile(folder, c.routing.graphName, cache);
     c.routing.desc = g ? g.shp : null;
+  }
+  // STREET_SUFFIX_FILE: the suffix list for the List suffix button (found by name, like the layers).
+  c.suffixes = [];
+  if (c.suffixFile) {
+    const s = await findShapeFile(folder, c.suffixFile, cache);
+    if (!s) {
+      c.errors.push(`STREET_SUFFIX_FILE not found: ${c.suffixFile} (looked for it in the folder "${folder.name}" and its subfolders).`);
+    } else {
+      const r = parseSuffixCsv(await readText(s.shp));
+      if (r.error) c.errors.push(`STREET_SUFFIX_FILE ${c.suffixFile}: ${r.error}`);
+      c.suffixes = r.list;
+    }
   }
   if (c.errors.length > 0) {
     setStatus('Configuration problems - see message.');
@@ -637,7 +649,8 @@ function setupLookup() {
     .filter((x) => x.lc.lookupFields.length > 0)
     .sort((a, b) => a.lc.lookupOrder - b.lc.lookupOrder || a.layerIndex - b.layerIndex)
     .map(({ lc, layerIndex }) => ({
-      layerIndex, order: lc.lookupOrder, label: lc.lookupLabel, fields: lc.lookupFields, search: lc.lookupSearch, sort: lc.lookupSort, built: null, lastText: '',
+      layerIndex, order: lc.lookupOrder, label: lc.lookupLabel, fields: lc.lookupFields, search: lc.lookupSearch, sort: lc.lookupSort,
+      suffixField: lc.lookupSuffix, built: null, lastText: '',
     }));
   // Find Address (LAYERn_ADDRESS_RANGES) items, placed among the others by ADDRESS_ORDER.
   cfg.layers.forEach((lc, layerIndex) => {
@@ -672,15 +685,52 @@ function askLookup(lk) {
   input.value = lk.lastText;
   input.onkeydown = (e) => e.stopPropagation();       // Typing here is not a map shortcut.
   $('findCancel').onclick = () => dlg.close('cancel');  // Not a submit button, so Enter finds.
+  setupSuffixList(lk, input);
   dlg.onclose = () => {
-    const text = input.value.trim();
+    let text = input.value.trim();
     if (dlg.returnValue !== 'ok' || !text) return;
     lk.lastText = text;
+    if (usesSuffixes(lk)) text = fullToSuffix(text, cfg.suffixes);   // MAIN STREET is searched as MAIN ST.
     runLookup(lk, text);
   };
   dlg.returnValue = '';
   dlg.showModal();
   input.select();
+}
+
+/** Find Address, and Find boxes with LOOKUP_SUFFIX, use the STREET_SUFFIX_FILE list. */
+function usesSuffixes(lk) {
+  return cfg.suffixes && cfg.suffixes.length > 0 && (!!lk.address || !!lk.suffixField);
+}
+
+/**
+ * The List suffix button: shows the suffix list (SUFFIX and FULL) under the text box; a click
+ * (or Enter) on a row puts that suffix in the text, replacing a suffix or FULL name already at
+ * the end of the street.
+ */
+function setupSuffixList(lk, input) {
+  const btn = $('findSuffix'), list = $('suffixList');
+  btn.hidden = !usesSuffixes(lk);
+  list.hidden = true;
+  btn.setAttribute('aria-expanded', 'false');
+  if (btn.hidden) return;
+  list.replaceChildren(...cfg.suffixes.map((x) => new Option(`${x.suffix.padEnd(6, ' ')} ${x.full}`, x.suffix)));
+  const show = (on) => {
+    list.hidden = !on;
+    btn.setAttribute('aria-expanded', String(on));
+    if (on) { list.selectedIndex = -1; list.focus(); } else input.focus();
+  };
+  btn.onclick = () => show(list.hidden);
+  const pick = () => {
+    if (list.selectedIndex < 0) return;
+    input.value = applySuffix(input.value, list.value, cfg.suffixes);
+    show(false);
+  };
+  list.onclick = (e) => { if (e.target.tagName === 'OPTION') pick(); };
+  list.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); pick(); } else if (e.key === 'Escape') { e.preventDefault(); show(false); }
+  };
 }
 
 function ensureLookup(lk) {
@@ -691,7 +741,7 @@ function ensureLookup(lk) {
     ui.progress.hidden = false;
     const built = lk.address
       ? request('addressBuild', { layerIndex: lk.layerIndex, ranges: lk.address.ranges, street: lk.address.street, town: lk.address.town })
-      : request('lookupBuild', { layerIndex: lk.layerIndex, fields: lk.fields, searchFields: lk.search, sortFields: lk.sort });
+      : request('lookupBuild', { layerIndex: lk.layerIndex, fields: lk.fields, searchFields: lk.search, sortFields: lk.sort, suffixField: lk.suffixField });
     lk.built = built.finally(() => {
       ui.progress.hidden = true;
       setStatus(loadStatus);
@@ -1275,7 +1325,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=47', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=48', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2069,7 +2119,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=47');
+    const m = await import('./testhooks.js?v=48');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

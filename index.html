@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrawMap</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffcc'/%3E%3Cpath d='M1 12 L6 6 L10 9 L15 3' stroke='gray' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='6' cy='6' r='1.6' fill='red'/%3E%3Ccircle cx='10' cy='9' r='1.6' fill='red'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/app.css?v=47">
+  <link rel="stylesheet" href="css/app.css?v=48">
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Map tools">
@@ -134,7 +134,8 @@
       <h2 id="findTitle">Find</h2>
       <p><label for="findText" id="findHelp"></label><br>
          <input id="findText" type="search" autocomplete="off" maxlength="120"></p>
-      <div class="buttons"><button type="button" id="findCancel">Cancel</button><button value="ok" id="findOk">Find</button></div>
+      <select id="suffixList" size="12" aria-label="Street suffixes: click one to put it in the text" hidden></select>
+      <div class="buttons"><button type="button" id="findSuffix" class="left" aria-expanded="false" title="List the street suffixes (SUFFIX and FULL name); click one to put it in the text" hidden>List suffix</button><button type="button" id="findCancel">Cancel</button><button value="ok" id="findOk">Find</button></div>
     </form>
   </dialog>
 
@@ -147,6 +148,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=47"></script>
+  <script type="module" src="js/app.js?v=48"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=47';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=48';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -818,6 +818,10 @@ async function lookupBuild(m) {
     return i;
   });
   const sortAt = (m.sortFields || []).map((name) => fs.findIndex((f) => f.name.toUpperCase() === name.toUpperCase())).filter((i) => i >= 0);
+  // LOOKUP_SUFFIX: searched together with the first search field ("MAIN" + "ST" = "MAIN ST").
+  const suffixAt = m.suffixField ? fs.findIndex((f) => f.name.toUpperCase() === m.suffixField.toUpperCase()) : -1;
+  const searchValue = (values, i, k) => (k === 0 && suffixAt >= 0 && values[suffixAt]
+    ? values[i] + ' ' + values[suffixAt] : values[i]).toUpperCase();
 
   // DBF record number -> loaded feature (-1 if the feature was not loaded).
   const recs = L.isLine ? L.featRec : L.rec;
@@ -842,7 +846,7 @@ async function lookupBuild(m) {
     if (!e) {
       // LOOKUP_SORT fields first (e.g. TOWN), then all the fields; \0 sorts before any letter.
       const sortKey = sortAt.length > 0 ? sortAt.map((i) => values[i].toUpperCase()).join('\0') + '\0\0' + key : key;
-      e = { values, search: searchAt.map((i) => values[i].toUpperCase()), sortKey, feats: [] };
+      e = { values, search: searchAt.map((i, k) => searchValue(values, i, k)), sortKey, feats: [] };
       byKey.set(key, e);
       entries.push(e);
     }
@@ -850,7 +854,8 @@ async function lookupBuild(m) {
     indexed++;
   }
   entries.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
-  lookups.set(m.layerIndex, { fields: fs.map((f) => f.name), searchFields: searchAt.map((i) => fs[i].name), sorted: sortAt.length > 0, entries });
+  const searchNames = searchAt.map((i, k) => (k === 0 && suffixAt >= 0 ? `${fs[i].name} ${fs[suffixAt].name}` : fs[i].name));
+  lookups.set(m.layerIndex, { fields: fs.map((f) => f.name), searchFields: searchNames, sorted: sortAt.length > 0, entries });
   self.postMessage({
     type: 'lookupBuilt', id: m.id, fields: fs.map((f) => f.name), entries: entries.length, features: indexed,
     ms: performance.now() - t0,
