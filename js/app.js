@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=49';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=49';
-import { geodeticDistance } from './geo.js?v=49';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=49';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=50';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=50';
+import { geodeticDistance } from './geo.js?v=50';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=50';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=49', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=50', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -190,7 +190,7 @@ async function openFolder(folder) {
     const g = await findShapeFile(folder, c.routing.graphName, cache);
     c.routing.desc = g ? g.shp : null;
   }
-  // STREET_SUFFIX_FILE: the suffix list for the List suffix button (found by name, like the layers).
+  // STREET_SUFFIX_FILE: the suffix list for the List of Suffixes button (found by name, like the layers).
   c.suffixes = [];
   if (c.suffixFile) {
     const s = await findShapeFile(folder, c.suffixFile, cache);
@@ -678,7 +678,9 @@ function askLookup(lk) {
   const dlg = $('findDlg'), input = $('findText');
   $('findTitle').textContent = findItemText(lk.label);
   $('findHelp').textContent = lk.address
-    ? 'Type the house number and the street, for example 25 MAIN ST.\nAdd a comma and the town if the street is in more than one town: 25 MAIN ST, AUGUSTA.'
+    ? 'Type the house number, street name and suffix, for example 25 Main St.\n' +
+      (usesSuffixes(lk) ? 'Click the List of Suffixes button to display the complete list.\n' : '') +
+      'Add a comma and the town if the street is in more than one town: 25 MAIN ST, AUGUSTA.'
     : lk.search.length > 1
       ? `Type one name, or two names separated by & to find where they meet (for example MAIN ST & ELM).\nSearches ${lk.search.join(' and ')}.`
       : `Type a name, or part of one.\nSearches ${lk.search[0]}.`;
@@ -704,7 +706,7 @@ function usesSuffixes(lk) {
 }
 
 /**
- * The List suffix button: shows the suffix list (SUFFIX and VALUE) under the text box; a click
+ * The List of Suffixes button: shows the suffix list (SUFFIX and VALUE) under the text box; a click
  * (or Enter) on a row puts that suffix in the text, replacing a suffix or VALUE already at
  * the end of the street.
  */
@@ -1325,7 +1327,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=49', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=50', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2119,7 +2121,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=49');
+    const m = await import('./testhooks.js?v=50');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

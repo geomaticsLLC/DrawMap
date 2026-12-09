@@ -25,9 +25,9 @@
 //                          layer number).
 //   LAYERn_LOOKUP_SUFFIX   A street suffix field (e.g. SUFFIX) searched together with the first
 //                          search field: "MAIN ST" finds StreetName MAIN with Suffix ST.  It must
-//                          also be in LOOKUP_FIELDS.  The box gets the List suffix button.
+//                          also be in LOOKUP_FIELDS.  The box gets the List of Suffixes button.
 //   STREET_SUFFIX_FILE     A CSV file with columns SUFFIX and VALUE (e.g. ST,STREET).  Find Street
-//                          and Find Address get a List suffix button that lists it and puts the
+//                          and Find Address get a List of Suffixes button that lists it and puts the
 //                          chosen suffix in the text; a FULL name typed (MAIN STREET) is searched
 //                          as its suffix (MAIN ST).  Only the file name counts (looked for like
 //                          the layers).
