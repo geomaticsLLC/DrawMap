@@ -58,6 +58,7 @@ body {
   display: block; width: 100%; text-align: left; border-radius: 0; padding: 5px 12px 5px 26px; position: relative; font-weight: normal;
 }
 #toolbar #toolsMenu button.menuItem[hidden] { display: none; }
+#toolsMenu hr.menuSep { border: 0; border-top: 1px solid #c8c8c8; margin: 3px 6px; }
 /* A tool that is on (Route, Distance) has a check mark. */
 #toolbar #toolsMenu button.menuItem[aria-pressed="true"] { background: #cce4f7; }
 #toolbar #toolsMenu button.menuItem[aria-pressed="true"]::before { content: "\2713"; position: absolute; left: 9px; }

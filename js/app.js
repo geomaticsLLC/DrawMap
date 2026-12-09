@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=53';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=53';
-import { geodeticDistance } from './geo.js?v=53';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=53';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=54';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=54';
+import { geodeticDistance } from './geo.js?v=54';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=54';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=53', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=54', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -1319,9 +1319,9 @@ function zoomWindowClick(button, p) {
 // ---- Route ----
 // Fastest route between two clicked points on the roads of ROADS_SHAPEFILE, read from the road
 // network file (.rgraph) that the Windows DrawMap builds.  The same search as the Windows DrawMap.
-const ROUTE_PROMPT_1 = 'Route: left-click the START point.  Right-click ends Route; Esc also removes the route.';
-const ROUTE_PROMPT_2 = 'Route: now left-click the END point.';
-const ROUTE_PROMPT_3 = 'Route: left-click the NEXT point to extend the route.  Esc ends Route and removes the route.';
+const ROUTE_PROMPT_1 = 'Find Route: left-click the START point.  Right-click ends Find Route; Esc also removes the route.';
+const ROUTE_PROMPT_2 = 'Find Route: now left-click the END point.';
+const ROUTE_PROMPT_3 = 'Find Route: left-click the NEXT point to extend the route.  Esc ends Find Route and removes the route.';
 const ROUTE_COLOR = 'rgba(0,90,255,0.82)';
 const MAX_SNAP_FEET = 3281;           // 1,000 m, as in routeworker.js.
 
@@ -1330,7 +1330,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=53', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=54', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1355,11 +1355,11 @@ async function startRouting(c) {
   ui.route.hidden = false;
   ui.route.disabled = true;
   if (!c.routing.desc) {
-    ui.route.title = `Route is not available: the road network file ${c.routing.graphName} was not found in the folder.  ` +
+    ui.route.title = `Find Route is not available: the road network file ${c.routing.graphName} was not found in the folder.  ` +
       'Open the same configuration once in the Windows DrawMap to build it, then put it beside the roads Shape file.';
     return;
   }
-  ui.route.title = 'Route: loading the road network...';
+  ui.route.title = 'Find Route: loading the road network...';
   const base = loadStatus;
   setStatus(base + '   Loading the road network...');
   let res;
@@ -1367,7 +1367,7 @@ async function startRouting(c) {
     res = await routeRequest('load', { desc: c.routing.desc, penaltyFactor: c.routing.penaltyFactor });
   } catch (err) {
     if (myLoad !== routeLoadId) return;
-    ui.route.title = 'Route is not available: ' + err.message;
+    ui.route.title = 'Find Route is not available: ' + err.message;
     setStatus(base + '   Routing NOT available.');
     showMessage('DrawMap - routing', 'The road network could not be loaded:\n' + err.message);
     return;
@@ -1426,7 +1426,7 @@ async function routeClick(p) {
       const s = (await routeRequest('snap', clicked)).point;
       if (!routeMode) return;
       if (!s) {
-        showPrompt(`Route: no drivable road within ${MAX_SNAP_FEET.toLocaleString()} ft of that point.  Click the START point again.`);
+        showPrompt(`Find Route: no drivable road within ${MAX_SNAP_FEET.toLocaleString()} ft of that point.  Click the START point again.`);
         return;
       }
       routeStart = s;
@@ -1442,7 +1442,7 @@ async function routeClick(p) {
     if (routeExtending) {
       // A further leg: if it fails, the route so far stays and another point can be clicked.
       if (!info.found) {
-        showPrompt('Route: ' + (info.snapFailed ? info.message : 'no route to that point. ' + info.message) + '  Click another NEXT point, or Esc.');
+        showPrompt('Find Route: ' + (info.snapFailed ? info.message : 'no route to that point. ' + info.message) + '  Click another NEXT point, or Esc.');
         return;
       }
       routeLegs.push(info);
@@ -1454,7 +1454,7 @@ async function routeClick(p) {
     }
     routeStart = null;
     if (info.snapFailed) {
-      showPrompt('Route: ' + info.message + '  Click the START point again.');
+      showPrompt('Find Route: ' + info.message + '  Click the START point again.');
       invalidate();
       return;
     }
@@ -2124,7 +2124,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=53');
+    const m = await import('./testhooks.js?v=54');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
