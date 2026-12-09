@@ -26,7 +26,7 @@
 //   LAYERn_LOOKUP_SUFFIX   A street suffix field (e.g. SUFFIX) searched together with the first
 //                          search field: "MAIN ST" finds StreetName MAIN with Suffix ST.  It must
 //                          also be in LOOKUP_FIELDS.  The box gets the List suffix button.
-//   STREET_SUFFIX_FILE     A CSV file with columns SUFFIX and FULL (e.g. ST,STREET).  Find Street
+//   STREET_SUFFIX_FILE     A CSV file with columns SUFFIX and VALUE (e.g. ST,STREET).  Find Street
 //                          and Find Address get a List suffix button that lists it and puts the
 //                          chosen suffix in the text; a FULL name typed (MAIN STREET) is searched
 //                          as its suffix (MAIN ST).  Only the file name counts (looked for like
@@ -163,7 +163,7 @@ export function parseConfig(text) {
 }
 
 /**
- * The STREET_SUFFIX_FILE CSV: a header row naming the columns SUFFIX and FULL (any order, case
+ * The STREET_SUFFIX_FILE CSV: a header row naming the columns SUFFIX and VALUE (any order, case
  * ignored; other columns are ignored; with only two columns, the one that is not SUFFIX is the
  * full name whatever it is called), then one suffix per row.  Values may be in double quotes.
  * Returns {list: [{suffix, full}] in file order (upper case), error: ''}.
@@ -173,9 +173,10 @@ export function parseSuffixCsv(text) {
   if (rows.length === 0) return { list: [], error: 'the file is empty.' };
   const head = rows[0].map((h) => h.trim().toUpperCase());
   const s = head.indexOf('SUFFIX');
-  let f = head.indexOf('FULL');
+  let f = head.indexOf('VALUE');
+  if (f < 0) f = head.indexOf('FULL');                    // The older name.
   if (f < 0 && s >= 0 && head.length === 2) f = 1 - s;   // Two columns: the other one is the full name, whatever its name.
-  if (s < 0 || f < 0) return { list: [], error: 'the first row must name the columns SUFFIX and FULL.' };
+  if (s < 0 || f < 0) return { list: [], error: 'the first row must name the columns SUFFIX and VALUE.' };
   const list = [], seen = new Set();
   for (const r of rows.slice(1)) {
     const suffix = (r[s] || '').trim().toUpperCase(), full = (r[f] || '').trim().toUpperCase();

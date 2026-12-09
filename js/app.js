@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=48';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=48';
-import { geodeticDistance } from './geo.js?v=48';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=48';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=49';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=49';
+import { geodeticDistance } from './geo.js?v=49';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=49';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=48', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=49', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -704,8 +704,8 @@ function usesSuffixes(lk) {
 }
 
 /**
- * The List suffix button: shows the suffix list (SUFFIX and FULL) under the text box; a click
- * (or Enter) on a row puts that suffix in the text, replacing a suffix or FULL name already at
+ * The List suffix button: shows the suffix list (SUFFIX and VALUE) under the text box; a click
+ * (or Enter) on a row puts that suffix in the text, replacing a suffix or VALUE already at
  * the end of the street.
  */
 function setupSuffixList(lk, input) {
@@ -1325,7 +1325,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=48', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=49', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2119,7 +2119,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=48');
+    const m = await import('./testhooks.js?v=49');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

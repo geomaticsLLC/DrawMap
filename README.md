@@ -162,7 +162,7 @@ LAYER2_LOOKUP_SUFFIX=Suffix
 
 | Setting | Meaning |
 |---|---|
-| `STREET_SUFFIX_FILE` | A CSV file whose first row names the columns `SUFFIX` and `FULL` (for example `ST,STREET`). Find Address, and Find boxes with `LOOKUP_SUFFIX`, get a **List suffix** button: it lists the suffixes, and clicking one puts it at the end of the street (replacing a suffix or full name already there). A full name typed, such as `MAIN STREET`, is searched as `MAIN ST`. The web version looks for the file by name in the opened folder; the Windows version takes a relative path from the configuration file's folder. |
+| `STREET_SUFFIX_FILE` | A CSV file whose first row names the columns `SUFFIX` and `VALUE` (for example `ST,STREET`). Find Address, and Find boxes with `LOOKUP_SUFFIX`, get a **List suffix** button: it lists the suffixes, and clicking one puts it at the end of the street (replacing a suffix or full name already there). A full name typed, such as `MAIN STREET`, is searched as `MAIN ST`. The web version looks for the file by name in the opened folder; the Windows version takes a relative path from the configuration file's folder. |
 | `LAYERn_LOOKUP_SUFFIX` | A suffix field searched together with the first search field, so `MAIN ST` finds StreetName `MAIN` with Suffix `ST`. It must also be in `LOOKUP_FIELDS`. |
 
 ## Publishing on GitHub Pages
