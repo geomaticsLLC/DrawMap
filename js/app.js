@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=55';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=55';
-import { geodeticDistance } from './geo.js?v=55';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=55';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=56';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=56';
+import { geodeticDistance } from './geo.js?v=56';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=56';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=55', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=56', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -1242,7 +1242,8 @@ function askLatLon() {
   if (!data) return;
   const dlg = $('latLonDlg'), latBox = $('latText'), lonBox = $('lonText'), note = $('latLonNote');
   $('latLonHelp').textContent = `Decimal degrees, for example 44.3106 and -69.7795.  Latitude up to ${MAX_LAT}; ` +
-    `longitude ${MIN_WEST} to ${MAX_WEST} west (the minus sign may be left out).  The point may be outside the map.`;
+    `longitude ${MIN_WEST} to ${MAX_WEST} west (the minus sign may be left out).  The point may be outside the map.\n` +
+    'Or paste a Google Maps address (copied from the address bar) into Latitude: the map moves to Google\'s center and takes its scale.';
   latBox.value = lastLatText;
   lonBox.value = lastLonText;
   note.textContent = '';
@@ -1253,9 +1254,9 @@ function askLatLon() {
     if (r.error) { e.preventDefault(); note.textContent = r.error; return; }
     dlg.onclose = () => {
       if (dlg.returnValue !== 'ok') return;
-      lastLatText = latBox.value.trim();
-      lastLonText = lonBox.value.trim();
-      goToLatLon(r.lat, r.lon);
+      lastLatText = r.zoom !== undefined ? '' : latBox.value.trim();     // A pasted Google address is not kept.
+      lastLonText = r.zoom !== undefined ? '' : lonBox.value.trim();
+      goToLatLon(r.lat, r.lon, r.zoom);
     };
   };
   dlg.onclose = null;
@@ -1264,13 +1265,23 @@ function askLatLon() {
   latBox.select();
 }
 
-/** Center the map on (lat, lon) at the current scale and mark it with the pale yellow dot. */
-function goToLatLon(lat, lon) {
+/**
+ * Center the map on (lat, lon) and mark it with the pale yellow dot.  googleZoom (from a pasted
+ * Google Maps address) also sets the scale to Google's: the reverse of googleMapUrl.  Without it
+ * the scale stays as it is.
+ */
+function goToLatLon(lat, lon, googleZoom) {
   goTo = { lat, lon };
   centerLon = lon;
   centerLat = lat;
-  setZoom(zoomFactor);                 // Records the view (for <Prev) and redraws.
-  setStatus(`Go to:  Lat ${lat.toFixed(6)}  Lon ${lon.toFixed(6)}`);
+  let z = zoomFactor;
+  if (googleZoom) {
+    const target = GOOGLE_M_PER_PX_AT_ZOOM_0 * Math.cos(lat * Math.PI / 180) / 2 ** googleZoom;   // Meters per CSS pixel.
+    const now = metersPerPixel() * dpr;
+    if (now > 0 && target > 0) z = zoomFactor * now / target;
+  }
+  setZoom(z);                          // Records the view (for <Prev) and redraws.
+  setStatus(`Go to:  Lat ${lat.toFixed(6)}  Lon ${lon.toFixed(6)}` + (googleZoom ? `  (Google zoom ${googleZoom})` : ''));
 }
 
 function addMeasurePoint(p) {
@@ -1330,7 +1341,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=55', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=56', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2146,7 +2157,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=55');
+    const m = await import('./testhooks.js?v=56');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

@@ -67,7 +67,7 @@ body {
 /* Lat, Lon dialog */
 #latLonDlg .latLonGrid { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; }
 #latLonDlg input { font: inherit; width: 180px; box-sizing: border-box; padding: 3px 5px; }
-#latLonHelp { margin: 0; max-width: 340px; }
+#latLonHelp { margin: 0; max-width: 340px; white-space: pre-line; }
 #latLonNote { margin: 0; max-width: 340px; color: #b22222; min-height: 1.2em; }
 #bmMenu .bmRow { display: flex; align-items: center; }
 #toolbar #bmMenu button { text-align: left; border-radius: 0; }

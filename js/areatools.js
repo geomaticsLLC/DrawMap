@@ -56,6 +56,28 @@ function parseDegrees(text, positive, negative) {
 }
 
 /**
+ * A Google Maps address copied from the browser's address bar: its map center and zoom are in
+ * "@44.532215,-69.440862,15z" (or, in satellite view, "@lat,lon,1234m", which has no zoom level).
+ * The api=1 form "center=lat,lon&zoom=15" is read too.  Returns {lat, lon, zoom} (zoom is null
+ * when the address has none), or null when the text is not such an address.
+ */
+export function parseGoogleMapsAddress(text) {
+  if (/goo\.gl\//i.test(text || '')) {
+    return { error: 'A short Google link (goo.gl) does not hold the location.  Copy the address from the browser\'s address bar instead.' };
+  }
+  if (!/google\.[a-z.]+\/maps/i.test(text || '')) return null;
+  const num = '(-?\\d+(?:\\.\\d+)?)';
+  let m = new RegExp(`@${num},${num}(?:,(\\d+(?:\\.\\d+)?)z)?`).exec(text);
+  if (m) return { lat: Number(m[1]), lon: Number(m[2]), zoom: m[3] ? Number(m[3]) : null };
+  m = new RegExp(`[?&](?:center|ll)=${num}(?:,|%2C)${num}`, 'i').exec(text);
+  if (m) {
+    const z = /[?&]zoom=(\d+(?:\.\d+)?)/i.exec(text);
+    return { lat: Number(m[1]), lon: Number(m[2]), zoom: z ? Number(z[1]) : null };
+  }
+  return { error: 'This Google Maps address has no map center in it.  Move the Google map a little, then copy the address bar again.' };
+}
+
+/**
  * Read a latitude and a longitude in decimal degrees.  A letter N, S, E or W before or after a
  * number gives its sign.  Both may be typed in the latitude box ("44.31, -69.78") with the
  * longitude box left empty.  A longitude typed without a sign or letter is west.  The latitude must
@@ -65,6 +87,13 @@ function parseDegrees(text, positive, negative) {
 export function parseLatLon(latText, lonText) {
   latText = (latText || '').trim();
   lonText = (lonText || '').trim();
+  const g = parseGoogleMapsAddress(latText);
+  if (g) {
+    if (g.error) return g;
+    if (g.lat < -90 || g.lat > MAX_LAT) return { error: `The Google Maps address is at latitude ${g.lat}; it must be ${MAX_LAT} or less.` };
+    if (g.lon < -MAX_WEST || g.lon > -MIN_WEST) return { error: `The Google Maps address is at longitude ${g.lon}; it must be ${MIN_WEST} to ${MAX_WEST} west.` };
+    return g;
+  }
   if (!lonText) {
     const parts = latText.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
     if (parts.length === 2) [latText, lonText] = parts;
