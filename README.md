@@ -9,6 +9,14 @@ the same tools as the Windows DrawMap:
 - Full Extent, Zoom In, Zoom Out, Window (zoom to a window), Drag
 - the pan buttons, mouse-wheel zoom and dragging
 - ID, which shows a feature's DBF record
+- Find Street (on the **Tools** menu): type a street name, or part of one, and press Enter. One
+  match zooms straight to it; several are listed, and a click on a row zooms there. The street
+  is highlighted in yellow until Esc or the next Find.
+- Find Intersection (on the **Tools** menu): type two street names separated by `&`, for example
+  `MAIN ST & ELM`, to zoom to where they meet. One name lists every intersection on that street.
+- Bookmarks (on the **Tools** menu): save the current map view under a name and zoom back to it
+  later with one click. Bookmarks are kept between sessions, so they are still there the next
+  time you open the page (see [Bookmarks](#bookmarks-saved-map-views) below).
 - Route (when the data has a road network): the fastest route between two clicked points; each
   further click adds a leg, listed with its streets and the running total in miles. Esc removes it.
 - Distance: segment and total distances in feet and miles
@@ -87,7 +95,7 @@ layer is usually the last one.
 
 ### Bookmarks (saved map views)
 
-Use the **Bookmarks ▾** button on the toolbar to save a map view under a name and go back to it later. Both versions have it.
+Use **Tools ▾ → Bookmarks** to save a map view under a name and go back to it later. Both versions have it.
 
 - **New…** saves the map view now on the screen. Type a name and press Enter. If that name is already in use (capital letters don't count), DrawMap asks before replacing the old view.
 - Click a name in the list to zoom to that view. You can go back with **&lt;Prev**.
@@ -102,9 +110,9 @@ Bookmarks are kept between sessions:
 
 ### Find a name (LOOKUP_FIELDS)
 
-`LAYERn_LOOKUP_FIELDS=StreetName,LCity` adds a text box and a **Find** button to the top
-toolbar row (both versions); every layer with this setting gets its own box. Type a name, or
-part of one, and press Enter. Case is ignored and names that start with the text are listed
+`LAYERn_LOOKUP_FIELDS=StreetName,LCity` adds a **Find &lt;label&gt;…** item (for example
+**Find Street…**) at the top of the **Tools ▾** menu (both versions); every layer with this
+setting gets its own item. Choose it, type a name, or part of one, and press Enter. Case is ignored and names that start with the text are listed
 first. One match zooms straight to it; several open a list showing every field named and the
 number of features. Click a row to zoom to it. The features found are highlighted in yellow
 until Esc or the next Find. Each index is built from its .DBF file at its first Find.
@@ -114,8 +122,8 @@ until Esc or the next Find. Each index is built from its .DBF file at its first 
 | `LAYERn_LOOKUP_FIELDS` | Fields listed for each match, e.g. `RD1,RD2,TOWN`. |
 | `LAYERn_LOOKUP_SEARCH` | Which of them are searched, e.g. `RD1,RD2` (default: the first). With two or more, `MAIN ST & ELM ST` finds where the two roads meet. |
 | `LAYERn_LOOKUP_SORT` | Fields the match list is sorted by, e.g. `TOWN` (default: names that start with the text first). |
-| `LAYERn_LOOKUP_LABEL` | The box's label, e.g. `Intersection Rd1 Rd2` (default: the first field). |
-| `LAYERn_LOOKUP_ORDER` | The box's position, 1 = leftmost (default: the layer number). |
+| `LAYERn_LOOKUP_LABEL` | The menu item's label, e.g. `Intersection` gives **Find Intersection…** (default: the first field). |
+| `LAYERn_LOOKUP_ORDER` | The item's position in the menu, 1 = top (default: the layer number). |
 
 ## Publishing on GitHub Pages
 
