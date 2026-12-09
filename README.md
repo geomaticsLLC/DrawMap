@@ -22,6 +22,9 @@ the same tools as the Windows DrawMap:
 - Bookmarks (on the **Tools** menu): save the current map view under a name and zoom back to it
   later with one click. Bookmarks are kept between sessions, so they are still there the next
   time you open the page (see [Bookmarks](#bookmarks-saved-map-views) below).
+- Google Map (on the **Tools** menu): opens Google Maps in a new tab at the center of the map, at
+  about the same scale. Google uses whole zoom levels only, so its scale is within about 1.4
+  times DrawMap's. This sends the map center to Google; nothing else leaves your computer.
 - Find Route (when the data has a road network): the fastest route between two clicked points; each
   further click adds a leg, listed with its streets and the running total in miles. Esc removes it.
 - Distance: segment and total distances in feet and miles

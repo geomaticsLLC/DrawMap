@@ -3,13 +3,21 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=54';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=54';
+import { HttpFolder, folderFromFileList } from './sources.js?v=55';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=55';
 
 export function install(app) {
   const t = {
     status: 'opening',
     error: '',
+    /** Google Map: the zoom in the link, and the zoom worked out independently from the map transform. */
+    googleCheck() {
+      const s = app.getState();
+      const d = 0.005, a = s.toScreen(s.centerLon - d, s.centerLat), b = s.toScreen(s.centerLon + d, s.centerLat);
+      const mpp = geodeticDistance(s.centerLat, s.centerLon - d, s.centerLat, s.centerLon + d) / ((b.x - a.x) / s.dpr);
+      const expected = Math.log2(156543.03392 * Math.cos(s.centerLat * Math.PI / 180) / mpp);
+      return { linkZoom: Number(s.googleUrl.replace(/.*,([\d.]+)z$/, '$1')), exactZoom: Math.round(expected * 100) / 100, metersPerCssPixel: Math.round(mpp * 100) / 100 };
+    },
     /** Load summary: per-layer counts and the extent (numbers only). */
     summary() {
       const s = app.getState();

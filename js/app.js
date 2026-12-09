@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=54';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=54';
-import { geodeticDistance } from './geo.js?v=54';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=54';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=55';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=55';
+import { geodeticDistance } from './geo.js?v=55';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=55';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -41,12 +41,12 @@ const ui = {
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
   route: $('btnRoute'), routeBox: $('routeBox'),
-  area: $('btnArea'), latLon: $('btnLatLon'),
+  area: $('btnArea'), latLon: $('btnLatLon'), google: $('btnGoogle'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=54', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=55', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -354,7 +354,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.bookmarks, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.bookmarks, ui.google, ...ui.pans]) b.disabled = !loaded;
   for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
   recordView();
@@ -1330,7 +1330,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=54', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=55', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2073,6 +2073,28 @@ ui.tools.onclick = () => {
 };
 // Bookmarks (in the Tools list) replaces the list with the bookmark list.
 ui.bookmarks.onclick = () => { if (!data) return; closeToolsMenu(); openBookmarkMenu(); };
+
+/**
+ * Google Map: the Google Maps address for the center of this view at about the same scale.
+ * Google's zoom level z shows 156543.03392 * cos(lat) / 2^z meters per screen (CSS) pixel, so
+ * z = log2(156543.03392 * cos(lat) / our meters per CSS pixel).  Google rounds the zoom in the
+ * @lat,lon,<z>z form down to a whole level, so it is rounded to the nearest level here: Google's
+ * scale is then within about 1.4 times ours.  The same scale shows more or less ground than here
+ * when the Google window is wider or narrower than this map.
+ */
+const GOOGLE_M_PER_PX_AT_ZOOM_0 = 156543.03392;
+function googleMapUrl() {
+  const mpp = metersPerPixel() * dpr;                         // Per CSS pixel, as Google counts.
+  const lat = Math.max(-85, Math.min(85, centerLat));
+  let z = mpp > 0 ? Math.log2(GOOGLE_M_PER_PX_AT_ZOOM_0 * Math.cos(lat * Math.PI / 180) / mpp) : 15;
+  z = Math.max(1, Math.min(21, Math.round(z)));
+  return { url: `https://www.google.com/maps/@${lat.toFixed(6)},${centerLon.toFixed(6)},${z}z`, zoom: z, mpp };
+}
+ui.google.onclick = () => {
+  if (!data) return;
+  closeToolsMenu();
+  window.open(googleMapUrl().url, '_blank', 'noopener');
+};
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#toolsWrap')) return;
   if (!ui.toolsMenu.hidden) closeToolsMenu();
@@ -2124,7 +2146,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=54');
+    const m = await import('./testhooks.js?v=55');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
@@ -2153,7 +2175,8 @@ async function start() {
 // ---- For the test page (testhooks.js) ----
 function getState() {
   return { cfg, data, zoomFactor, centerLon, centerLat, W, H, dpr, mapImageView, renderBusy, symbols: cfg ? symbolsForWorker() : null,
-    routeReady, routeMode, routeStart, routeLegs, found, toScreen: (lon, lat) => toScreen(lon, lat) };
+    routeReady, routeMode, routeStart, routeLegs, found, toScreen: (lon, lat) => toScreen(lon, lat),
+    googleUrl: data ? googleMapUrl().url : '' };
 }
 function setView(z, lon, lat) {
   if (lon !== undefined) { centerLon = lon; centerLat = lat; }
