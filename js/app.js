@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=46';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=46';
-import { geodeticDistance } from './geo.js?v=46';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=46';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=47';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=47';
+import { geodeticDistance } from './geo.js?v=47';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=47';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=46', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=47', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -605,6 +605,17 @@ function drawFound() {
       ctx.stroke();
     }
   }
+  if (found.dot) {
+    // Find Address: the house number's place on the yellow segment, a red dot with a white ring.
+    const x = v.ox + found.dot.lon * v.kx, y = v.oy - found.dot.lat * v.ky, r = 6 * dpr;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r, 0, 0, 2 * Math.PI);
+    ctx.fillStyle = 'rgb(220,0,0)';
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2 * dpr;
+    ctx.stroke();
+  }
 }
 
 // ---- Find (LAYERn_LOOKUP_FIELDS) ----
@@ -626,14 +637,21 @@ function setupLookup() {
     .filter((x) => x.lc.lookupFields.length > 0)
     .sort((a, b) => a.lc.lookupOrder - b.lc.lookupOrder || a.layerIndex - b.layerIndex)
     .map(({ lc, layerIndex }) => ({
-      layerIndex, label: lc.lookupLabel, fields: lc.lookupFields, search: lc.lookupSearch, sort: lc.lookupSort, built: null, lastText: '',
+      layerIndex, order: lc.lookupOrder, label: lc.lookupLabel, fields: lc.lookupFields, search: lc.lookupSearch, sort: lc.lookupSort, built: null, lastText: '',
     }));
+  // Find Address (LAYERn_ADDRESS_RANGES) items, placed among the others by ADDRESS_ORDER.
+  cfg.layers.forEach((lc, layerIndex) => {
+    if (lc.address) lookups.push({ layerIndex, order: lc.address.order, label: lc.address.label, address: lc.address, built: null, lastText: '' });
+  });
+  lookups.sort((a, b) => a.order - b.order || a.layerIndex - b.layerIndex || (a.address ? 1 : 0) - (b.address ? 1 : 0));
   for (const lk of lookups) {
     const btn = Object.assign(document.createElement('button'), {
       className: 'menuItem', type: 'button', textContent: findItemText(lk.label) + '…', disabled: !data,
-      title: lk.search.length > 1
-        ? `Searches ${lk.search.join(' and ')}: one name, or two separated by & for where they meet.`
-        : `Searches ${lk.search[0]}: a name or part of one.`,
+      title: lk.address
+        ? 'A house number and street, for example 25 MAIN ST, and the town after a comma if you like.'
+        : lk.search.length > 1
+          ? `Searches ${lk.search.join(' and ')}: one name, or two separated by & for where they meet.`
+          : `Searches ${lk.search[0]}: a name or part of one.`,
     });
     btn.setAttribute('role', 'menuitem');
     btn.onclick = () => { closeToolsMenu(); askLookup(lk); };
@@ -646,9 +664,11 @@ function askLookup(lk) {
   if (!data) return;
   const dlg = $('findDlg'), input = $('findText');
   $('findTitle').textContent = findItemText(lk.label);
-  $('findHelp').textContent = lk.search.length > 1
-    ? `Type one name, or two names separated by & to find where they meet (for example MAIN ST & ELM).\nSearches ${lk.search.join(' and ')}.`
-    : `Type a name, or part of one.\nSearches ${lk.search[0]}.`;
+  $('findHelp').textContent = lk.address
+    ? 'Type the house number and the street, for example 25 MAIN ST.\nAdd a comma and the town if the street is in more than one town: 25 MAIN ST, AUGUSTA.'
+    : lk.search.length > 1
+      ? `Type one name, or two names separated by & to find where they meet (for example MAIN ST & ELM).\nSearches ${lk.search.join(' and ')}.`
+      : `Type a name, or part of one.\nSearches ${lk.search[0]}.`;
   input.value = lk.lastText;
   input.onkeydown = (e) => e.stopPropagation();       // Typing here is not a map shortcut.
   $('findCancel').onclick = () => dlg.close('cancel');  // Not a submit button, so Enter finds.
@@ -669,7 +689,10 @@ function ensureLookup(lk) {
     setStatus(`Building the ${lk.label} lookup index (reading ${lc.displayName}'s .DBF file)...`);
     ui.progress.value = 0;
     ui.progress.hidden = false;
-    lk.built = request('lookupBuild', { layerIndex: lk.layerIndex, fields: lk.fields, searchFields: lk.search, sortFields: lk.sort }).finally(() => {
+    const built = lk.address
+      ? request('addressBuild', { layerIndex: lk.layerIndex, ranges: lk.address.ranges, street: lk.address.street, town: lk.address.town })
+      : request('lookupBuild', { layerIndex: lk.layerIndex, fields: lk.fields, searchFields: lk.search, sortFields: lk.sort });
+    lk.built = built.finally(() => {
       ui.progress.hidden = true;
       setStatus(loadStatus);
     });
@@ -680,6 +703,7 @@ function ensureLookup(lk) {
 
 async function runLookup(lk, text) {
   if (!data || !text) return;
+  if (lk.address) { await runAddress(lk, text); return; }
   let res;
   try {
     await ensureLookup(lk);
@@ -706,7 +730,7 @@ function chooseEntry(lk, res, text) {
   const head = table.tHead.rows[0];
   head.innerHTML = '';
   for (const f of res.fields) head.insertCell().outerHTML = `<th>${f.replace(/[<>&]/g, '')}</th>`;
-  head.insertCell().outerHTML = `<th>${isLine ? 'Segments' : 'Points'}</th>`;
+  if (!lk.address) head.insertCell().outerHTML = `<th>${isLine ? 'Segments' : 'Points'}</th>`;
   const body = table.tBodies[0];
   body.innerHTML = '';
   let sel = 0;
@@ -719,9 +743,11 @@ function chooseEntry(lk, res, text) {
   res.rows.forEach((r, i) => {
     const tr = body.insertRow();
     for (const v of r.values) tr.insertCell().textContent = v;
-    const n = tr.insertCell();
-    n.textContent = r.count.toLocaleString();
-    n.className = 'num';
+    if (!lk.address) {
+      const n = tr.insertCell();
+      n.textContent = r.count.toLocaleString();
+      n.className = 'num';
+    }
     tr.onclick = () => { select(i); dlg.close('ok'); };   // A click zooms to that entry.
   });
   $('lookupNote').textContent = (res.total > res.rows.length
@@ -762,6 +788,37 @@ async function zoomToEntry(lk, index) {
   setStatus(`Found ${r.values.join(', ')}: ${n.toLocaleString()} ${r.isLine ? (n === 1 ? 'segment' : 'segments') : (n === 1 ? 'point' : 'points')} ` +
     '(highlighted in yellow; Esc clears it).');
   setZoom(zoomFactor * need / mapScale);
+}
+
+/** Find Address: one match zooms to it; several are listed first. */
+async function runAddress(lk, text) {
+  let res;
+  try {
+    await ensureLookup(lk);
+    res = await request('addressFind', { layerIndex: lk.layerIndex, text });
+  } catch (err) {
+    showMessage(findItemText(lk.label), err.message);
+    return;
+  }
+  if (res.error) { showMessage(findItemText(lk.label), res.error); return; }
+  const index = res.rows.length === 1 ? 0 : await chooseEntry(lk, res, text);
+  if (index === null) return;
+  let r;
+  try {
+    r = await request('addressPoint', { layerIndex: lk.layerIndex, index });
+  } catch (err) {
+    showMessage(findItemText(lk.label), err.message);
+    return;
+  }
+  found = { layerIndex: r.layerIndex, isLine: true, features: r.features, dot: { lon: r.lon, lat: r.lat } };
+  // Center on the dot, about 400 m across (closer than that is kept).
+  computeTransform(W, H);
+  const SPAN = 0.004, m = marginPx();
+  const need = Math.min(Math.max(1, W - 2 * m) / (SPAN * cosLat), Math.max(1, H - 2 * m) / SPAN);
+  centerLon = r.lon;
+  centerLat = r.lat;
+  setStatus(`Found ${r.text}: the dot is on the segment numbered ${r.from} to ${r.to} (Esc clears it).`);
+  setZoom(Math.max(zoomFactor, zoomFactor * need / mapScale));
 }
 
 function clearFound() {
@@ -1218,7 +1275,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=46', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=47', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2012,7 +2069,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=46');
+    const m = await import('./testhooks.js?v=47');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
@@ -2041,7 +2098,7 @@ async function start() {
 // ---- For the test page (testhooks.js) ----
 function getState() {
   return { cfg, data, zoomFactor, centerLon, centerLat, W, H, dpr, mapImageView, renderBusy, symbols: cfg ? symbolsForWorker() : null,
-    routeReady, routeMode, routeStart, routeLegs, toScreen: (lon, lat) => toScreen(lon, lat) };
+    routeReady, routeMode, routeStart, routeLegs, found, toScreen: (lon, lat) => toScreen(lon, lat) };
 }
 function setView(z, lon, lat) {
   if (lon !== undefined) { centerLon = lon; centerLat = lat; }

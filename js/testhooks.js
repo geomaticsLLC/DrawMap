@@ -3,8 +3,8 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=46';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=46';
+import { HttpFolder, folderFromFileList } from './sources.js?v=47';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=47';
 
 export function install(app) {
   const t = {
@@ -110,6 +110,16 @@ export function install(app) {
       }
       return { utmPoints: n, maxLatLonDiffDeg: maxLatLonDiff, maxLatLonDiffMeters: maxLatLonDiff * 111320,
         maxRoundTripMeters: maxRoundTripM, distances: d, maxDistDiffMeters: maxDistDiffM };
+    },
+    /** Find Address: n addresses made from the index, searched as typed text (counts only; see addressTest in worker.js). */
+    async addressTest(n = 500) {
+      const s = app.getState();
+      const layerIndex = s.cfg.layers.findIndex((lc) => lc.address);
+      if (layerIndex < 0) return { error: 'No layer has ADDRESS_RANGES.' };
+      const a = s.cfg.layers[layerIndex].address;
+      const built = await app.request('addressBuild', { layerIndex, ranges: a.ranges, street: a.street, town: a.town });
+      const r = (await app.request('addressTest', { layerIndex, n })).result;
+      return { segments: built.segments, streets: built.streets, buildMs: Math.round(built.ms), ...r };
     },
     /** Route tool: random routes through the same code the Route tool uses (counts only). */
     async routeTest(n = 200) {

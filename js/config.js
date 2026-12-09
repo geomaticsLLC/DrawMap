@@ -23,6 +23,13 @@
 //                          that start with the text first, then the others).
 //   LAYERn_LOOKUP_ORDER    Position of the box among the Find boxes, 1 = leftmost (default: the
 //                          layer number).
+//   LAYERn_ADDRESS_RANGES  Line layers: the four house-number fields, left from, left to, right
+//                          from, right to (e.g. L_ADD_FROM,L_ADD_TO,R_ADD_FROM,R_ADD_TO).  Adds a
+//                          Find Address item: "25 MAIN ST, AUGUSTA" puts a dot at number 25.
+//   LAYERn_ADDRESS_STREET  The street name fields, joined with spaces (e.g. STREETNAME,SUFFIX).
+//   LAYERn_ADDRESS_TOWN    The town field (e.g. LCITY); optional.
+//   LAYERn_ADDRESS_LABEL   The item's label (default: Address).
+//   LAYERn_ADDRESS_ORDER   Its position among the Find items (default: the layer number).
 //   MAP_BACKGROUND_COLOR   Map background color, written the same way.  Default WHITE.
 //   LOWER_LEFT_LAT_LON     One corner of the extract box: Lat,Lon in decimal degrees.
 //   UPPER_RIGHT_LAT_LON    The opposite corner.  If both are left out, the whole Shape files
@@ -47,7 +54,7 @@ const ROUTING_KEYS = ['ROADS_SHAPEFILE', 'GRAPH_FILE', 'SPEED_FIELD', 'ONEWAY_FI
   'DEFAULT_SPEED_MPH', 'SNAP_TOLERANCE_M', 'TEST_ROUTES'];
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
   'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR', ...ROUTING_KEYS];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT)?$/i;
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT|_ADDRESS_RANGES|_ADDRESS_STREET|_ADDRESS_TOWN|_ADDRESS_LABEL|_ADDRESS_ORDER)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -150,6 +157,7 @@ function readLayer(n, value, errors) {
   const layer = {
     number: n, name: key, shapePath: value(key), symbolType: 'DOT', symbolTypeGiven: false,
     symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [], lookupSearch: [], lookupSort: [], lookupLabel: '', lookupOrder: n,
+    address: null,   // Find Address: {ranges: [4 fields], street: [fields], town: field or '', label, order}
   };
   const fieldList = (k) => {
     const s = value(`${key}${k}`);
@@ -175,6 +183,26 @@ function readLayer(n, value, errors) {
     if (order.length > 0) {
       if (/^\d{1,3}$/.test(order)) layer.lookupOrder = +order;
       else errors.push(`${key}_LOOKUP_ORDER must be a whole number (found "${order}").`);
+    }
+  }
+  const ranges = fieldList('_ADDRESS_RANGES');
+  const street = fieldList('_ADDRESS_STREET');
+  const town = fieldList('_ADDRESS_TOWN');
+  const addressGiven = ['_ADDRESS_RANGES', '_ADDRESS_STREET', '_ADDRESS_TOWN', '_ADDRESS_LABEL', '_ADDRESS_ORDER']
+    .some((k) => value(key + k).length > 0);
+  if (addressGiven) {
+    const before = errors.length;
+    if (ranges.length !== 4) errors.push(`${key}_ADDRESS_RANGES must be four fields: left from, left to, right from, right to.`);
+    if (street.length === 0) errors.push(`${key}_ADDRESS_STREET is missing (the street name fields, e.g. STREETNAME,SUFFIX).`);
+    if (town.length > 1) errors.push(`${key}_ADDRESS_TOWN must be one field.`);
+    let order = n;
+    const o = value(`${key}_ADDRESS_ORDER`);
+    if (o.length > 0) {
+      if (/^\d{1,3}$/.test(o)) order = +o;
+      else errors.push(`${key}_ADDRESS_ORDER must be a whole number (found "${o}").`);
+    }
+    if (errors.length === before) {
+      layer.address = { ranges, street, town: town[0] || '', label: value(`${key}_ADDRESS_LABEL`) || 'Address', order };
     }
   }
   if (layer.shapePath.length === 0) {

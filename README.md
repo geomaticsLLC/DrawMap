@@ -14,6 +14,11 @@ the same tools as the Windows DrawMap:
   is highlighted in yellow until Esc or the next Find.
 - Find Intersection (on the **Tools** menu): type two street names separated by `&`, for example
   `MAIN ST & ELM`, to zoom to where they meet. One name lists every intersection on that street.
+- Find Address (on the **Tools** menu): type a house number and street, for example `25 MAIN ST`,
+  with `, TOWN` after it if the street is in more than one town. The road segment whose number
+  range holds it is highlighted in yellow. A red dot marks the house: at the number's share of the
+  way along the segment, 20 feet from the centerline at a right angle, on the side of the street
+  whose range holds the number (odd and even numbers each on their own side).
 - Bookmarks (on the **Tools** menu): save the current map view under a name and zoom back to it
   later with one click. Bookmarks are kept between sessions, so they are still there the next
   time you open the page (see [Bookmarks](#bookmarks-saved-map-views) below).
@@ -124,6 +129,28 @@ until Esc or the next Find. Each index is built from its .DBF file at its first 
 | `LAYERn_LOOKUP_SORT` | Fields the match list is sorted by, e.g. `TOWN` (default: names that start with the text first). |
 | `LAYERn_LOOKUP_LABEL` | The menu item's label, e.g. `Intersection` gives **Find Intersection…** (default: the first field). |
 | `LAYERn_LOOKUP_ORDER` | The item's position in the menu, 1 = top (default: the layer number). |
+
+### Find Address (ADDRESS_RANGES)
+
+A line layer with house-number ranges gets a **Find Address…** item (both versions):
+
+```
+LAYER2_ADDRESS_RANGES=L_ADD_FROM,L_ADD_TO,R_ADD_FROM,R_ADD_TO
+LAYER2_ADDRESS_STREET=STREETNAME,SUFFIX
+LAYER2_ADDRESS_TOWN=LCITY
+LAYER2_ADDRESS_ORDER=3
+```
+
+| Setting | Meaning |
+|---|---|
+| `LAYERn_ADDRESS_RANGES` | The four number fields: left from, left to, right from, right to. Left and right are as seen looking from the line's first point to its last (the usual E911 convention). |
+| `LAYERn_ADDRESS_STREET` | The street name fields, joined with spaces (`MAIN` + `ST` = `MAIN ST`). |
+| `LAYERn_ADDRESS_TOWN` | The town field (optional). With it, `25 MAIN ST, AUG` finds the town that starts with `AUG`. |
+| `LAYERn_ADDRESS_LABEL` | The menu item's label (default: `Address`). |
+| `LAYERn_ADDRESS_ORDER` | The item's position in the menu, 1 = top (default: the layer number). |
+
+An exact street name comes before names that only start with or contain the text. When the
+number is in no range, the message gives the street's lowest and highest numbers.
 
 ## Publishing on GitHub Pages
 
