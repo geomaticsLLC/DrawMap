@@ -8,9 +8,9 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=39';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=39';
-import { geodeticDistance } from './geo.js?v=39';
+import { parseConfig, CONFIG_FILE_NAME, cssColor } from './config.js?v=40';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=40';
+import { geodeticDistance } from './geo.js?v=40';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -43,7 +43,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=39', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=40', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -91,6 +91,9 @@ let renderBusy = false, renderingView = null, failedView = null;
 
 let idMode = false, idBusy = false;
 let measureMode = false, measurePoints = [], measureTotalFeet = 0;
+let measureMouse = null;              // Distance: mouse position for the rubber-band line, or null.
+const MEASURE_LINE_COLOR = 'rgb(0,100,0)';         // Dark green: the clicked segments.
+const MEASURE_BAND_COLOR = 'rgb(144,238,144)';     // Pale green: last point to the mouse.
 let dragMode = false;
 // Route tool: the road network is loaded by its own worker (routeworker.js) after the layers.
 let routeMode = false, routeReady = false, routeBusy = false;
@@ -763,9 +766,18 @@ function drawMeasureLine() {
     const s = toScreen(m.lon, m.lat);
     return { x: s.x + dragOffset.x, y: s.y + dragOffset.y };
   });
-  ctx.strokeStyle = 'rgb(0,0,255)';
   ctx.lineWidth = 2 * dpr;
   ctx.lineJoin = 'miter';
+  // Rubber band: pale green from the last point to the mouse (not while dragging the map).
+  if (measureMouse && !dragging) {
+    const last = pts[pts.length - 1];
+    ctx.strokeStyle = MEASURE_BAND_COLOR;
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(measureMouse.x, measureMouse.y);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = MEASURE_LINE_COLOR;
   if (pts.length >= 2) {
     ctx.beginPath();
     pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -972,7 +984,7 @@ function drawLegend(R) {
 }
 
 // ======================================================================================
-// Modes: ID, Measure Dist, Window and Drag exclude each other.
+// Modes: ID, Distance, Window and Drag exclude each other.
 function setCursor() {
   canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode);
   canvas.classList.toggle('grab', dragMode);
@@ -1015,6 +1027,7 @@ function setMeasureMode(on) {
   ui.measure.setAttribute('aria-pressed', String(on));
   measurePoints = [];
   measureTotalFeet = 0;
+  measureMouse = null;
   ui.measureBox.value = '';
   ui.measureBox.hidden = true;
   showPrompt(on ? MEASURE_PROMPT : '');
@@ -1035,6 +1048,12 @@ function setZoomWindowMode(on) {
   invalidate();
 }
 
+/** "1,234 ft (0.23 mi.)": whole feet, then miles to two decimals. */
+function feetAndMiles(feet) {
+  const mi = (feet / 5280).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${Math.round(feet).toLocaleString()} ft (${mi} mi.)`;
+}
+
 function addMeasurePoint(p) {
   if (mapScale <= 0) return;
   const pt = screenToLatLon(p);
@@ -1043,8 +1062,7 @@ function addMeasurePoint(p) {
     const a = measurePoints[measurePoints.length - 2];
     const feet = geodeticDistance(a.lat, a.lon, pt.lat, pt.lon) / 0.3048;
     measureTotalFeet += feet;
-    const f1 = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-    const line = `Segment ${measurePoints.length - 1}:  ${f1(feet)} ft    Total:  ${f1(measureTotalFeet)} ft`;
+    const line = `Segment ${measurePoints.length - 1}:  ${feetAndMiles(feet)}    Total:  ${feetAndMiles(measureTotalFeet)}`;
     ui.measureBox.value += (ui.measureBox.value.length > 0 ? '\n' : '') + line;
     ui.measureBox.hidden = false;
     ui.measureBox.style.top = (ui.prompt.offsetTop + ui.prompt.offsetHeight + 8) + 'px';
@@ -1090,7 +1108,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=39', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=40', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1391,6 +1409,11 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
 });
 
+// Distance: the rubber-band line goes when the mouse leaves the map.
+canvas.addEventListener('pointerleave', () => {
+  if (measureMouse) { measureMouse = null; invalidate(); }
+});
+
 canvas.addEventListener('pointermove', (e) => {
   if (!data || mapScale <= 0) return;
   const p = eventPos(e);
@@ -1408,6 +1431,10 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (zoomWindowMode && zoomCornerSet) {
     zoomMouse = p;
+    invalidate();
+  }
+  if (measureMode && measurePoints.length > 0 && e.pointerType === 'mouse') {   // Distance: the rubber band follows the mouse.
+    measureMouse = p;
     invalidate();
   }
   if (!idMode) {
@@ -1508,7 +1535,7 @@ $('toolbar').addEventListener('click', (e) => {
   if (b !== ui.id && idMode) setIdMode(false);
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
-  // Route ends with ID, Measure Dist, Window or Drag (zooming and panning keep it on).
+  // Route ends with ID, Distance, Window or Drag (zooming and panning keep it on).
   if (routeMode && [ui.id, ui.measure, ui.zoomWindow, ui.drag].includes(b)) setRouteMode(false);
 });
 
@@ -1741,7 +1768,7 @@ function zoomToBookmark(bm) {
   setStatus(`Bookmark "${bm.name}"`);
 }
 
-// ---- Tools: the drop-down list of Find, Route, Measure Dist and Bookmarks ----
+// ---- Tools: the drop-down list of Find, Route, Distance and Bookmarks ----
 function openToolsMenu() {
   closeBookmarkMenu();
   ui.toolsMenu.hidden = false;
@@ -1809,7 +1836,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=39');
+    const m = await import('./testhooks.js?v=40');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
