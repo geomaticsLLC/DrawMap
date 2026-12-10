@@ -19,9 +19,12 @@ the same tools as the Windows DrawMap:
   range holds it is highlighted in yellow. A red dot marks the house: at the number's share of the
   way along the segment, 20 feet from the centerline at a right angle, on the side of the street
   whose range holds the number (odd and even numbers each on their own side).
-- Bookmarks (on the **Tools** menu): save the current map view under a name and zoom back to it
+- Manage Bookmarks (on the **Tools** menu): save the current map view under a name and zoom back to it
   later with one click. Bookmarks are kept between sessions, so they are still there the next
-  time you open the page (see [Bookmarks](#bookmarks-saved-map-views) below).
+  time you open the page (see [Manage Bookmarks](#manage-bookmarks-saved-map-views) below).
+- Manage Markups (on the **Tools** menu): your own points and lines, each with a text, drawn on the
+  map in magenta. Click one in the list to go back to it at the scale it was made at (see
+  [Manage Markups](#manage-markups-your-own-points-and-lines) below).
 - Launch Google Map (on the **Tools** menu): opens Google Maps in a new tab at the center of the map, at
   about the same scale. Google uses whole zoom levels only, so its scale is within about 1.4
   times DrawMap's. This sends the map center to Google; nothing else leaves your computer.
@@ -54,7 +57,7 @@ The toolbar has Full Extent, Zoom In, Zoom Out, the pan buttons, &lt;Prev, Next&
 
 1. Find Street…, Find Intersection…, Find Address…, Find Route
 2. Go to Lat Lon…, Copy Lat Lon, Measure Distance, Measure Area
-3. Launch Google Map, Launch Street View, Bookmarks ▸
+3. Launch Google Map, Launch Street View, Manage Bookmarks ▸, Manage Markups…
 4. ID
 
 A tool that stays on (Find Route, Measure Distance, Measure Area, ID) shows as pressed in the
@@ -153,9 +156,9 @@ file (about 0.8 MB for the Maine roads, whose .DBF file is 70 MB). It is written
 .DBF file or `LABEL_FIELDS` changes. Copy it to the web data folder with the Shape files (and
 run `tools\make-manifest.ps1`): the web version then downloads it instead of the whole .DBF file. Without it, or if it does not match the .DBF file, the web version reads the .DBF file.
 
-### Bookmarks (saved map views)
+### Manage Bookmarks (saved map views)
 
-Use **Tools ▾ → Bookmarks** to save a map view under a name and go back to it later. Both versions have it.
+Use **Tools ▾ → Manage Bookmarks** to save a map view under a name and go back to it later. Both versions have it.
 
 - **New…** saves the map view now on the screen. Type a name and press Enter. If that name is already in use (capital letters don't count), DrawMap asks before replacing the old view.
 - Click a name in the list to zoom to that view. You can go back with **&lt;Prev**.
@@ -167,6 +170,20 @@ Bookmarks are kept between sessions:
 |---|---|
 | Windows | `DrawMap_Bookmarks.txt` in `WORKING_FOLDER`, or in the program's folder if `WORKING_FOLDER` is not set. It is a plain text file with one bookmark per line: the name, then the lower-left and upper-right corners in longitude and latitude, separated by tabs. |
 | Web | This browser's local storage. Each data folder has its own list. Another browser or computer has its own bookmarks. Clearing the browser's site data deletes them. |
+
+### Manage Markups (your own points and lines)
+
+**Tools ▾ → Manage Markups** opens a small window over the map with the list of markups (A-Z) and **New…** and **Delete** buttons. The window stays open while you work with the map.
+
+- **New…** asks for **Point** or **Line** and the text. Then click the map: a point is one click; a line is a click for each of its points, then a right-click to finish. Esc cancels. The latitude and longitude of the points and the map scale on the screen are saved with it.
+- Every markup is drawn on the map in magenta, with its text beside the point or the middle of the line.
+- Click a markup in the list to center the map on it at the scale it was made at. You can go back with **&lt;Prev**.
+- **Delete** removes the markup picked in the list, after you answer OK (Windows: Yes).
+
+| Version | Where markups are kept |
+|---|---|
+| Windows | `DrawMap_Markups.txt` in `WORKING_FOLDER`, or in the program's folder if `WORKING_FOLDER` is not set. One markup per line, separated by tabs: POINT or LINE, the text, the scale (meters per pixel), then the points as `lon,lat;lon,lat`. |
+| Web | This browser's local storage, one list per data folder, like the bookmarks. |
 
 ### Copying a location from Google Maps
 

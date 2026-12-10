@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=65';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=65';
-import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=65';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=65';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=66';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=66';
+import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=66';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=66';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -36,7 +36,7 @@ const ui = {
   full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'), drag: $('btnDrag'),
   prev: $('btnPrev'), next: $('btnNext'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
-  bookmarks: $('btnBookmarks'), bmMenu: $('bmMenu'),
+  bookmarks: $('btnBookmarks'), bmMenu: $('bmMenu'), markups: $('btnMarkups'),
   tools: $('btnTools'), toolsMenu: $('toolsMenu'), findItems: $('findItems'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
@@ -46,7 +46,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=65', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=66', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -115,7 +115,8 @@ let found = null;                                         // Features found with
 let labelsVersion = 0;                                    // Raised when a layer's label texts arrive.
 let loadStatus = '';                                      // Status bar text after loading.
 let zoomWindowMode = false, zoomCornerSet = false, zoomCorner = null, zoomMouse = { x: 0, y: 0 };
-let bookmarkKey = '';                 // localStorage key of the open data folder's bookmarks (see Bookmarks).
+let bookmarkKey = '';
+let markupKey = '';                  // localStorage key of the open data folder's markups (see Manage Markups).                 // localStorage key of the open data folder's bookmarks (see Bookmarks).
 // Layers on and off: a check box in front of each legend row.  A click on the row turns its layer
 // off (not drawn, not found by ID) or on again.  The choice is kept in this browser, like the
 // bookmarks, for each data folder (by Shape file name), so it lasts from one visit to the next.
@@ -212,6 +213,8 @@ async function openFolder(folder) {
   }
   document.title = 'DrawMap';
   bookmarkKey = 'drawmap.bookmarks:' + folder.name;   // Each data folder keeps its own bookmarks.
+  markupKey = 'drawmap.markups:' + folder.name;
+  markupCache = null;
   layersKey = 'drawmap.layers:' + folder.name;
   lastViewKey = 'drawmap.lastview:' + folder.name;
   await loadLayers(c);
@@ -358,7 +361,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.copyLatLon, ui.bookmarks, ui.google, ui.streetView, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.copyLatLon, ui.bookmarks, ui.markups, ui.google, ui.streetView, ...ui.pans]) b.disabled = !loaded;
   for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
   recordView();
@@ -486,6 +489,7 @@ function paint() {
   if (highlight) drawHighlight();
   drawRoute();
   drawMeasureLine();          // Distance and Area.
+  drawMarkups();              // Manage Markups.
   drawGoToDot();              // Lat, Lon.
   drawZoomWindow();
   if (!dragging) scheduleSaveLastView();
@@ -1172,7 +1176,7 @@ function drawLegend(R) {
 // ======================================================================================
 // Modes: ID, Distance, Window and Drag exclude each other.
 function setCursor() {
-  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || copyMode);
+  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || copyMode || markupMode);
   canvas.classList.toggle('grab', dragMode);
 }
 
@@ -1183,6 +1187,7 @@ function setDragMode(on) {
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
+  if (on && markupMode) setMarkupMode(false);
   dragMode = on;
   ui.drag.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -1200,6 +1205,7 @@ function setIdMode(on) {
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
+  if (on && markupMode) setMarkupMode(false);
   idMode = on;
   ui.id.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -1212,6 +1218,7 @@ function setMeasureMode(on) {
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
+  if (on && markupMode) setMarkupMode(false);
   measureMode = on;
   ui.measure.setAttribute('aria-pressed', String(on && !measureArea));
   ui.area.setAttribute('aria-pressed', String(on && measureArea));
@@ -1231,6 +1238,7 @@ function setZoomWindowMode(on) {
   if (on && measureMode) setMeasureMode(false);
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
+  if (on && markupMode) setMarkupMode(false);
   zoomWindowMode = on;
   zoomCornerSet = false;
   ui.zoomWindow.setAttribute('aria-pressed', String(on));
@@ -1299,6 +1307,7 @@ function setCopyMode(on) {
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
+  if (on && markupMode) setMarkupMode(false);
   copyMode = on;
   ui.copyLatLon.setAttribute('aria-pressed', String(on));
   showPrompt(on ? COPY_PROMPT : '');
@@ -1428,7 +1437,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=65', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=66', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1484,6 +1493,7 @@ function setRouteMode(on) {
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && copyMode) setCopyMode(false);
+  if (on && markupMode) setMarkupMode(false);
   routeMode = on;
   routeStart = null;
   routeExtending = false;               // A new Route starts a new route.
@@ -1837,7 +1847,10 @@ canvas.addEventListener('pointerup', (e) => {
     if (measureMode && !lastDragMoved) addMeasurePoint(p);
     else if (routeMode && !lastDragMoved) routeClick(p);
     else if (copyMode && !lastDragMoved && data) copyLatLonAt(p);
+    else if (markupMode && !lastDragMoved && data) markupClick(p);
     else if (idMode && !idBusy && data) identify(p);
+  } else if (e.button === 2 && markupMode) {
+    markupFinishLine();                 // Right-click finishes a markup line.
   } else if (e.button === 2 && measureMode) {
     setMeasureMode(false);              // Right-click ends measuring.
   } else if (e.button === 2 && routeMode) {
@@ -1889,6 +1902,7 @@ document.addEventListener('keydown', (e) => {
   else if (!ui.bmMenu.hidden) closeBookmarkMenu();
   else if (idMode) setIdMode(false);
   else if (copyMode) setCopyMode(false);
+  else if (markupMode) setMarkupMode(false);
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
   else if (dragMode) setDragMode(false);
@@ -2159,6 +2173,223 @@ function zoomToBookmark(bm) {
   setStatus(`Bookmark "${bm.name}"`);
 }
 
+// ======================================================================================
+// Manage Markups: points and lines the user draws on the map, each with a text.  Tools >
+// Manage Markups opens a small panel with the list and New and Delete buttons.  New asks
+// Point or Line and the text; then a point is one click on the map, a line is clicks for its
+// points and a right-click to finish (Esc cancels).  A click on an entry recenters the map on
+// that markup at the map scale it was made at.  Every markup is drawn in magenta with its text.
+// They are kept in this browser's local storage, one list per data folder, as
+// {text, line, pts: [[lon, lat], ...], mpp} (mpp: meters per CSS pixel when it was made).
+const MARKUP_COLOR = 'rgb(200,0,200)';
+let markupMode = false, markupDraft = null, markupSelected = null;
+const MARKUP_POINT_PROMPT = 'New markup point: click the spot on the map.  Esc to cancel.';
+const MARKUP_LINE_PROMPT = 'New markup line: click its points, then right-click to finish.  Esc to cancel.';
+
+function loadMarkups() {
+  try {
+    const list = JSON.parse(localStorage.getItem(markupKey) || '[]');
+    return Array.isArray(list) ? list.filter((m) => m && typeof m.text === 'string' && Array.isArray(m.pts) &&
+      m.pts.length >= (m.line ? 2 : 1) && m.pts.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveMarkups(list) {
+  try {
+    localStorage.setItem(markupKey, JSON.stringify(list));
+    return true;
+  } catch (err) {
+    showMessage('Markups', 'The markups could not be saved in this browser: ' + err.message);
+    return false;
+  }
+}
+
+let markupCache = null;                 // The saved list, for drawing (re-read after each change).
+function markupList() {
+  if (!markupCache) markupCache = loadMarkups();
+  return markupCache;
+}
+
+function markupLabel(m) {
+  return `${m.text}   (${m.line ? `line, ${m.pts.length} points` : 'point'})`;
+}
+
+function sameMarkup(a, b) {
+  return a && b && a.text === b.text && a.line === b.line && JSON.stringify(a.pts) === JSON.stringify(b.pts);
+}
+
+/** The panel: the markups A-Z (click to go there), New and Delete. */
+function openMarkupsPanel() {
+  if (!data) return;
+  closeToolsMenu();
+  $('mkPanel').hidden = false;
+  fillMarkupsPanel();
+}
+
+function fillMarkupsPanel() {
+  const box = $('mkList');
+  box.textContent = '';
+  const list = markupList().slice().sort((a, b) => a.text.localeCompare(b.text, undefined, { sensitivity: 'base' }));
+  if (list.length === 0) box.appendChild(Object.assign(document.createElement('div'), { className: 'mkEmpty', textContent: '(no markups yet: New… makes one)' }));
+  if (!list.some((m) => sameMarkup(m, markupSelected))) markupSelected = null;
+  for (const m of list) {
+    box.appendChild(Object.assign(document.createElement('button'), {
+      type: 'button', className: 'mkRow' + (sameMarkup(m, markupSelected) ? ' selected' : ''), textContent: markupLabel(m),
+      title: 'Go to this markup', onclick: () => { markupSelected = m; fillMarkupsPanel(); goToMarkup(m); } }));
+  }
+  $('mkDelete').disabled = !markupSelected;
+}
+
+function newMarkup() {
+  if (!data || mapScale <= 0) return;
+  const dlg = $('mkDlg'), input = $('mkText'), note = $('mkNote');
+  input.value = '';
+  note.textContent = '';
+  $('mkPoint').checked = true;
+  input.onkeydown = (e) => e.stopPropagation();          // Typing here is not a map shortcut.
+  // OK starts the tool itself (not through the dialog's close event).
+  $('mkOk').onclick = (e) => {
+    e.preventDefault();
+    const text = input.value.replace(/\s+/g, ' ').trim();
+    if (!text) { note.textContent = 'Type a text for the markup.'; return; }
+    const line = $('mkLine').checked;
+    dlg.close('ok');
+    markupDraft = { text, line, pts: [], mpp: 0 };
+    setMarkupMode(true);
+  };
+  $('mkCancel').onclick = () => dlg.close('cancel');
+  dlg.showModal();
+  input.focus();
+}
+
+function setMarkupMode(on) {
+  if (on && dragMode) setDragMode(false);
+  if (on && idMode) setIdMode(false);
+  if (on && measureMode) setMeasureMode(false);
+  if (on && zoomWindowMode) setZoomWindowMode(false);
+  if (on && routeMode) setRouteMode(false);
+  if (on && copyMode) setCopyMode(false);
+  markupMode = on;
+  if (!on) markupDraft = null;
+  showPrompt(on ? (markupDraft.line ? MARKUP_LINE_PROMPT : MARKUP_POINT_PROMPT) : '');
+  setCursor();
+  invalidate();
+}
+
+/** A click on the map while making a markup. */
+function markupClick(p) {
+  if (!markupDraft || mapScale <= 0) return;
+  const ll = screenToLatLon(p);
+  markupDraft.pts.push([ll.lon, ll.lat]);
+  if (markupDraft.line) invalidate();
+  else finishMarkup();
+}
+
+/** Right-click: finish a line (it needs two points). */
+function markupFinishLine() {
+  if (!markupDraft || !markupDraft.line) return;
+  if (markupDraft.pts.length < 2) { setStatus('A markup line needs at least two points; click more, or press Esc to cancel.'); return; }
+  finishMarkup();
+}
+
+function finishMarkup() {
+  const m = markupDraft;
+  m.mpp = metersPerPixel() * dpr;                         // Per CSS pixel.
+  const list = loadMarkups();
+  list.push(m);
+  setMarkupMode(false);
+  if (saveMarkups(list)) setStatus(`Markup "${m.text}" saved.`);
+  markupCache = null;
+  markupSelected = m;
+  if (!$('mkPanel').hidden) fillMarkupsPanel();
+  invalidate();
+}
+
+/** Center the map on the markup (a line: the middle of its extent) at the scale it was made at. */
+function goToMarkup(m) {
+  if (!data || mapScale <= 0) return;
+  if (markupMode) setMarkupMode(false);
+  const lons = m.pts.map((p) => p[0]), lats = m.pts.map((p) => p[1]);
+  centerLon = (Math.min(...lons) + Math.max(...lons)) / 2;
+  centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+  computeTransform(W, H);
+  const now = metersPerPixel() * dpr;
+  setZoom(now > 0 && m.mpp > 0 ? zoomFactor * now / m.mpp : zoomFactor);
+  setStatus(`Markup "${m.text}"`);
+}
+
+function deleteMarkup() {
+  const m = markupSelected;
+  if (!m || !confirm(`Delete the markup "${m.text}"?`)) return;
+  if (saveMarkups(loadMarkups().filter((x) => !sameMarkup(x, m)))) setStatus(`Markup "${m.text}" deleted.`);
+  markupCache = null;
+  markupSelected = null;
+  fillMarkupsPanel();
+  invalidate();
+}
+
+function drawMarkups() {
+  const list = markupList();
+  if (list.length === 0 && !markupDraft) return;
+  ctx.save();
+  ctx.font = `bold ${12 * dpr}px "Segoe UI", system-ui, sans-serif`;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  for (const m of list) drawOneMarkup(m);
+  if (markupDraft && markupDraft.pts.length > 0) drawOneMarkup(markupDraft);
+  ctx.restore();
+}
+
+function drawOneMarkup(m) {
+  const pts = m.pts.map((p) => { const s = toScreen(p[0], p[1]); return { x: s.x + dragOffset.x, y: s.y + dragOffset.y }; });
+  const r = 5 * dpr;
+  let at = pts[0];
+  if (m.line && pts.length >= 2) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.strokeStyle = MARKUP_COLOR;
+    ctx.lineWidth = 3 * dpr;
+    ctx.stroke();
+    at = midwayAlong(pts);
+  } else {
+    for (const p of pts) {                                // A point, or the first point of a line being drawn.
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, r, r, 0, 0, 2 * Math.PI);
+      ctx.fillStyle = MARKUP_COLOR;
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2 * dpr;
+      ctx.stroke();
+    }
+  }
+  // The text to the right of the point (or of the middle of the line), with a white halo.
+  const x = at.x + r + 4 * dpr, y = at.y + 4 * dpr;
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4 * dpr;
+  ctx.strokeText(m.text, x, y);
+  ctx.fillStyle = MARKUP_COLOR;
+  ctx.fillText(m.text, x, y);
+}
+
+/** The point halfway along a polyline (by length on the screen). */
+function midwayAlong(pts) {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  let run = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (seg > 0 && run + seg >= total / 2) {
+      const t = (total / 2 - run) / seg;
+      return { x: pts[i - 1].x + t * (pts[i].x - pts[i - 1].x), y: pts[i - 1].y + t * (pts[i].y - pts[i - 1].y) };
+    }
+    run += seg;
+  }
+  return pts[0];
+}
+
 // ---- Tools: the drop-down list of Find, Route, Distance and Bookmarks ----
 function openToolsMenu() {
   closeBookmarkMenu();
@@ -2176,6 +2407,10 @@ ui.tools.onclick = () => {
 };
 // Bookmarks (in the Tools list) replaces the list with the bookmark list.
 ui.bookmarks.onclick = () => { if (!data) return; closeToolsMenu(); openBookmarkMenu(); };
+ui.markups.onclick = openMarkupsPanel;
+$('mkNew').onclick = newMarkup;
+$('mkDelete').onclick = deleteMarkup;
+$('mkClose').onclick = () => { $('mkPanel').hidden = true; };
 
 /**
  * Google Map: the Google Maps address for the center of this view at about the same scale.
@@ -2262,7 +2497,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=65');
+    const m = await import('./testhooks.js?v=66');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
