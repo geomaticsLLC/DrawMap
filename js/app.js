@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=69';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=69';
-import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=69';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=69';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=70';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=70';
+import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=70';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=70';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -39,14 +39,14 @@ const ui = {
   bookmarks: $('btnBookmarks'), bmMenu: $('bmMenu'), markups: $('btnMarkups'),
   tools: $('btnTools'), toolsMenu: $('toolsMenu'), findItems: $('findItems'),
   pans: [...document.querySelectorAll('[data-pan]')],
-  prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
+  prompt: $('prompt'), measureBox: $('measureBox'), measureLive: $('measureLive'), start: $('startPanel'),
   route: $('btnRoute'), routeBox: $('routeBox'), driveTime: $('btnDriveTime'), driveBox: $('driveBox'),
   area: $('btnArea'), latLon: $('btnLatLon'), copyLatLon: $('btnCopyLatLon'), google: $('btnGoogle'), streetView: $('btnStreetView'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=69', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=70', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -1235,6 +1235,7 @@ function setMeasureMode(on) {
   measureMouse = null;
   ui.measureBox.value = '';
   ui.measureBox.hidden = true;
+  ui.measureLive.hidden = true;
   showPrompt(on ? (measureArea ? AREA_PROMPT : MEASURE_PROMPT) : '');
   setCursor();
   invalidate();
@@ -1262,13 +1263,54 @@ function feetAndMiles(feet) {
   return `${Math.round(feet).toLocaleString()} ft (${mi} mi.)`;
 }
 
-/** Area: the number of corners and the area of the clicked corners in sq ft, acres and sq mi. */
+/** Area: the number of corners, the closed perimeter and the area of the clicked corners. */
 function showAreaText() {
   if (measurePoints.length < 3) { ui.measureBox.hidden = true; return; }
-  const sqFt = polygonAreaSqMeters(measurePoints) / 0.09290304;
-  ui.measureBox.value = `Corners: ${measurePoints.length}    Area:  ${areaText(sqFt)}`;
+  ui.measureBox.value = areaLine(measurePoints);
   ui.measureBox.hidden = false;
   ui.measureBox.style.top = (ui.prompt.offsetTop + ui.prompt.offsetHeight + 8) + 'px';
+}
+
+/** "Corners: 4    Perimeter:  1,234 ft (0.23 mi.)    Area:  12,345 sq ft ..." for a closed polygon. */
+function areaLine(pts) {
+  const sqFt = polygonAreaSqMeters(pts) / 0.09290304;
+  return `Corners: ${pts.length}    Perimeter:  ${feetAndMiles(polygonPerimeterFeet(pts))}    Area:  ${areaText(sqFt)}`;
+}
+
+/** Geodetic perimeter of a closed polygon of {lat, lon} points, in feet. */
+function polygonPerimeterFeet(pts) {
+  if (pts.length < 2) return 0;
+  let meters = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    meters += geodeticDistance(a.lat, a.lon, b.lat, b.lon);
+  }
+  return meters / 0.3048;
+}
+
+/**
+ * Distance tool: the bearing and distance from the last clicked point to the mouse, and the
+ * total including that leg.  Area tool (from the 2nd corner on): the perimeter and area of the
+ * polygon closed through the mouse, as if the mouse were the next corner.  Hidden while there
+ * is no clicked point, the mouse is off the map, or the map is being dragged.
+ */
+function updateMeasureLive() {
+  if (!measureMode || measurePoints.length < (measureArea ? 2 : 1) || !measureMouse || dragging || mapScale <= 0) {
+    ui.measureLive.hidden = true;
+    return;
+  }
+  const m = screenToLatLon(measureMouse);
+  if (measureArea) {
+    ui.measureLive.textContent = 'With cursor:  ' + areaLine([...measurePoints, m]);
+  } else {
+    const a = measurePoints[measurePoints.length - 1];
+    const feet = geodeticDistance(a.lat, a.lon, m.lat, m.lon) / 0.3048;
+    const bearing = feet > 0 ? quadrantBearing(geodeticAzimuth(a.lat, a.lon, m.lat, m.lon)) : '-';
+    ui.measureLive.textContent = `To cursor:  ${bearing}, ${feetAndMiles(feet)}    Total:  ${feetAndMiles(measureTotalFeet + feet)}`;
+  }
+  const above = ui.measureBox.hidden ? ui.prompt : ui.measureBox;
+  ui.measureLive.style.top = (above.offsetTop + above.offsetHeight + 8) + 'px';
+  ui.measureLive.hidden = false;
 }
 
 /** Distance (area false) or Area (true) chosen in the Tools list: on, switch, or off. */
@@ -1406,6 +1448,7 @@ function addMeasurePoint(p) {
     ui.measureBox.style.top = (ui.prompt.offsetTop + ui.prompt.offsetHeight + 8) + 'px';
     ui.measureBox.scrollTop = ui.measureBox.scrollHeight;
   }
+  updateMeasureLive();
   invalidate();
 }
 
@@ -1447,7 +1490,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=69', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=70', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1996,7 +2039,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
 // Distance: the rubber-band line goes when the mouse leaves the map.
 canvas.addEventListener('pointerleave', () => {
-  if (measureMouse) { measureMouse = null; invalidate(); }
+  if (measureMouse) { measureMouse = null; updateMeasureLive(); invalidate(); }
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -2020,6 +2063,7 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (measureMode && measurePoints.length > 0 && e.pointerType === 'mouse') {   // Distance: the rubber band follows the mouse.
     measureMouse = p;
+    updateMeasureLive();
     invalidate();
   }
   if (!idMode) {
@@ -2724,7 +2768,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=69');
+    const m = await import('./testhooks.js?v=70');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

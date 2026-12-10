@@ -135,6 +135,18 @@ body {
   resize: none;
   background: #fff;
 }
+/* Distance and Area: live bearing/distances or perimeter/area to the mouse, below the text box. */
+#measureLive {
+  position: absolute;
+  left: 8px;
+  top: 40px;
+  background: #f0fff0;
+  border: 1px solid #000;
+  padding: 4px 6px;
+  white-space: pre;            /* Keep the spaces between the parts, like the text box. */
+  pointer-events: none;
+}
+#measureLive[hidden] { display: none; }
 /* Route tool: the route's length, time and streets.  As tall as its text (long routes scroll). */
 #routeBox, #driveBox {
   position: absolute;
