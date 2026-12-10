@@ -3,8 +3,8 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=57';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=57';
+import { HttpFolder, folderFromFileList } from './sources.js?v=58';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=58';
 
 export function install(app) {
   const t = {

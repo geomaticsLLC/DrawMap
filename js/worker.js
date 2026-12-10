@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=57';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=58';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -29,6 +29,7 @@ self.onmessage = async (e) => {
     else if (m.type === 'addressBuild') await addressBuild(m);
     else if (m.type === 'addressFind') addressFind(m);
     else if (m.type === 'addressPoint') addressPoint(m);
+    else if (m.type === 'addressHere') addressHere(m);
     else if (m.type === 'addressTest') addressTest(m);
     else if (m.type === 'renderTest') renderTest(m);
     else if (m.type === 'idTest') await idTest(m);
@@ -1118,6 +1119,72 @@ function addressPlace(ad, L, h) {
   };
 }
 
+// What's Here: the reverse of Find Address (the same as AddressIndex.Nearest in the Windows
+// DrawMap).  The numbered segment nearest the point, the side of the line the point is on, and
+// the number at the point's share of the way along the segment (odd or even like the range).
+function addressHere(m) {
+  const ad = addresses.get(m.layerIndex);
+  if (!ad) throw new Error('The address index is not built.');
+  const L = layers[m.layerIndex];
+  const r = addressNearest(ad, L, m.lon, m.lat);
+  if (!r) { self.postMessage({ type: 'addressHereResult', id: m.id, found: false }); return; }
+  self.postMessage({ type: 'addressHereResult', id: m.id, found: true, layerIndex: m.layerIndex,
+    feet: r.feet, otherSide: r.otherSide, ...addressPlace(ad, L, r.h) });
+}
+
+/** Squared distance from (px, py) to the piece a-b (x scaled by c), the share t along it, and the
+ *  cross product (positive when the point is left of the piece's direction). */
+function pieceDist2(ax, ay, bx, by, px, py, c) {
+  ax *= c; bx *= c;
+  const vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / len2)) : 0;
+  const dx = px - ax - t * vx, dy = py - ay - t * vy;
+  return { d2: dx * dx + dy * dy, t, cross: vx * (py - ay) - vy * (px - ax) };
+}
+
+function addressNearest(ad, L, lon, lat) {
+  const n = ad.feats.length;
+  if (n === 0) return null;
+  const c = Math.cos((lat * Math.PI) / 180), px = lon * c, py = lat;
+  const co = L.coords, ps = L.partStart, fp = L.featPart, fb = L.featBox;
+  let best = Infinity, bestSeg = -1;
+  for (let i = 0; i < n; i++) {
+    const f = ad.feats[i];
+    const dx = Math.max(0, fb[4 * f] - lon, lon - fb[4 * f + 2]) * c, dy = Math.max(0, fb[4 * f + 1] - lat, lat - fb[4 * f + 3]);
+    if (dx * dx + dy * dy >= best) continue;
+    for (let p = fp[f]; p < fp[f + 1]; p++) {
+      for (let k = ps[p] + 1; k < ps[p + 1]; k++) {
+        const d2 = pieceDist2(co[2 * k - 2], co[2 * k - 1], co[2 * k], co[2 * k + 1], px, py, c).d2;
+        if (d2 < best) { best = d2; bestSeg = i; }
+      }
+    }
+  }
+  if (bestSeg < 0) return null;
+  // On that segment: the length to the nearest place, the whole length, and the side.
+  const f = ad.feats[bestSeg];
+  let total = 0, along = 0, cross = 0, nearD2 = Infinity;
+  for (let p = fp[f]; p < fp[f + 1]; p++) {
+    for (let k = ps[p] + 1; k < ps[p + 1]; k++) {
+      const r = pieceDist2(co[2 * k - 2], co[2 * k - 1], co[2 * k], co[2 * k + 1], px, py, c);
+      const len = Math.hypot((co[2 * k] - co[2 * k - 2]) * c, co[2 * k + 1] - co[2 * k - 1]);
+      if (r.d2 < nearD2) { nearD2 = r.d2; along = total + r.t * len; cross = r.cross; }
+      total += len;
+    }
+  }
+  const share = total > 0 ? along / total : 0.5;
+  let side = cross > 0 ? 0 : 1;                       // Left of the line's direction is the left range.
+  const nums = ad.nums, base = 4 * bestSeg;
+  const otherSide = nums[base + 2 * side] === 0 && nums[base + 2 * side + 1] === 0;
+  if (otherSide) side = 1 - side;
+  let a = nums[base + 2 * side], b = nums[base + 2 * side + 1];
+  if (a === 0) a = b; else if (b === 0) b = a;
+  const x = a + share * (b - a);
+  // Math.round rounds halves up; the Windows DrawMap rounds them away from zero (the same for positive numbers).
+  let number = (a - b) % 2 === 0 ? a + 2 * Math.round((x - a) / 2) : Math.round(x);
+  number = Math.max(Math.min(a, b), Math.min(Math.max(a, b), number));
+  return { h: { i: bestSeg, side, from: a, to: b, number }, feet: (Math.sqrt(best) * 111320) / 0.3048, otherSide };
+}
+
 /**
  * Test mode: n segments spread through the index.  For each, a number from one of its ranges
  * with its street and town is searched as typed text; it passes when a match is on that street
@@ -1125,7 +1192,8 @@ function addressPlace(ad, L, h) {
  */
 function addressTest(m) {
   const ad = addresses.get(m.layerIndex), L = layers[m.layerIndex];
-  const out = { tried: 0, found: 0, sameStreetTown: 0, dot20ft: 0, dotCloser: 0, dotFarther: 0, rightSide: 0, wrongSide: 0, severalMatches: 0, notFound: 0, maxMs: 0 };
+  const out = { tried: 0, found: 0, sameStreetTown: 0, dot20ft: 0, dotCloser: 0, dotFarther: 0, rightSide: 0, wrongSide: 0, severalMatches: 0, notFound: 0, maxMs: 0,
+    whatsHereTried: 0, whatsHereSameStreet: 0, whatsHereExact: 0, whatsHereWithin2: 0, whatsHereMaxMs: 0, whatsHereOtherRoadCloser: 0 };
   const step = Math.max(1, Math.floor(ad.feats.length / m.n));
   for (let i = 0; i < ad.feats.length && out.tried < m.n; i += step) {
     let a = ad.nums[4 * i], b = ad.nums[4 * i + 1];
@@ -1146,6 +1214,16 @@ function addressTest(m) {
     out.sameStreetTown++;
     // Distance from the dot to the nearest piece of the line, in feet, and the side it is on.
     const p = addressPlace(ad, L, h), c = Math.cos((p.lat * Math.PI) / 180), m = 111320 / 0.3048;
+    // What's Here from the dot: the same street and town, and the same number?
+    out.whatsHereTried++;
+    const t1 = performance.now();
+    const back = addressNearest(ad, L, p.lon, p.lat);
+    out.whatsHereMaxMs = Math.max(out.whatsHereMaxMs, Math.round(performance.now() - t1));
+    if (back && ad.street[back.h.i] === ad.street[h.i] && ad.town[back.h.i] === ad.town[h.i]) {
+      out.whatsHereSameStreet++;
+      if (back.h.number === h.number) out.whatsHereExact++;
+      if (Math.abs(back.h.number - h.number) <= 2) out.whatsHereWithin2++;
+    } else if (back && back.feet < ADDRESS_OFFSET_FT - 0.1) out.whatsHereOtherRoadCloser++;   // Another road is nearer the dot than its own.
     let best = Infinity, cross = 0;
     for (const part of p.features[0].parts) {
       for (let k = 2; k < part.length; k += 2) {
