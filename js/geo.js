@@ -240,13 +240,13 @@ export function geodeticAzimuth(lat1, lon1, lat2, lon2) {
   return (az + 360) % 360;
 }
 
-/** "N45.1234E": an azimuth (degrees clockwise from north) as a quadrant bearing, four decimals. */
+/** "N 45.1234 E": an azimuth (degrees clockwise from north) as a quadrant bearing, four decimals. */
 export function quadrantBearing(azimuth) {
   const az = ((azimuth % 360) + 360) % 360;
   const ns = az <= 90 || az >= 270 ? 'N' : 'S';
   const ew = az < 180 ? 'E' : 'W';
   const angle = az <= 90 ? az : az < 180 ? 180 - az : az < 270 ? az - 180 : 360 - az;
-  return `${ns}${angle.toFixed(4)}${ew}`;
+  return `${ns} ${angle.toFixed(4)} ${ew}`;
 }
 
 function haversine(lat1, lon1, lat2, lon2) {
