@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=59';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=59';
-import { geodeticDistance } from './geo.js?v=59';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=59';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=60';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=60';
+import { geodeticDistance } from './geo.js?v=60';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=60';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -41,12 +41,12 @@ const ui = {
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
   route: $('btnRoute'), routeBox: $('routeBox'),
-  area: $('btnArea'), latLon: $('btnLatLon'), google: $('btnGoogle'),
+  area: $('btnArea'), latLon: $('btnLatLon'), copyLatLon: $('btnCopyLatLon'), google: $('btnGoogle'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=59', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=60', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -99,6 +99,8 @@ let measureArea = false;              // True: measureMode is the Area tool (it 
 const AREA_FILL_COLOR = 'rgba(144,238,144,0.32)';  // Pale green, see-through.
 let goTo = null;                      // Lat, Lon: {lat, lon} of the pale yellow dot, or null.
 let lastLatText = '', lastLonText = '';
+let copyMode = false;                 // Copy Lat Lon: the next click on the map copies its latitude and longitude.
+const COPY_PROMPT = 'Copy Lat Lon: click a spot on the map to copy its latitude and longitude.  Esc to cancel.';
 const MEASURE_LINE_COLOR = 'rgb(0,100,0)';         // Dark green: the clicked segments.
 const MEASURE_BAND_COLOR = 'rgb(144,238,144)';     // Pale green: last point to the mouse.
 let dragMode = false;
@@ -356,7 +358,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.bookmarks, ui.google, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.copyLatLon, ui.bookmarks, ui.google, ...ui.pans]) b.disabled = !loaded;
   for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
   recordView();
@@ -1170,7 +1172,7 @@ function drawLegend(R) {
 // ======================================================================================
 // Modes: ID, Distance, Window and Drag exclude each other.
 function setCursor() {
-  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode);
+  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || copyMode);
   canvas.classList.toggle('grab', dragMode);
 }
 
@@ -1180,6 +1182,7 @@ function setDragMode(on) {
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
+  if (on && copyMode) setCopyMode(false);
   dragMode = on;
   ui.drag.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -1196,6 +1199,7 @@ function setIdMode(on) {
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
+  if (on && copyMode) setCopyMode(false);
   idMode = on;
   ui.id.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -1207,6 +1211,7 @@ function setMeasureMode(on) {
   if (on && idMode) setIdMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
+  if (on && copyMode) setCopyMode(false);
   measureMode = on;
   ui.measure.setAttribute('aria-pressed', String(on && !measureArea));
   ui.area.setAttribute('aria-pressed', String(on && measureArea));
@@ -1225,6 +1230,7 @@ function setZoomWindowMode(on) {
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
   if (on && routeMode) setRouteMode(false);
+  if (on && copyMode) setCopyMode(false);
   zoomWindowMode = on;
   zoomCornerSet = false;
   ui.zoomWindow.setAttribute('aria-pressed', String(on));
@@ -1284,6 +1290,52 @@ function askLatLon() {
   dlg.returnValue = '';
   dlg.showModal();
   latBox.select();
+}
+
+// ---- Copy Lat Lon: the next click (not a drag) on the map copies that point ----
+function setCopyMode(on) {
+  if (on && dragMode) setDragMode(false);
+  if (on && idMode) setIdMode(false);
+  if (on && measureMode) setMeasureMode(false);
+  if (on && zoomWindowMode) setZoomWindowMode(false);
+  if (on && routeMode) setRouteMode(false);
+  copyMode = on;
+  ui.copyLatLon.setAttribute('aria-pressed', String(on));
+  showPrompt(on ? COPY_PROMPT : '');
+  setCursor();
+}
+
+/** "43.657012, -70.258134": latitude first, six decimals (about 10 cm); Go to Lat Lon and Google Maps take it. */
+function latLonText(lat, lon) {
+  return `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+}
+
+/** The click of Copy Lat Lon: copy the point, mark it with the pale yellow dot and end the tool. */
+function copyLatLonAt(p) {
+  const ll = screenToLatLon(p), text = latLonText(ll.lat, ll.lon);
+  setCopyMode(false);
+  goTo = { lat: ll.lat, lon: ll.lon };
+  invalidate();
+  const done = () => setStatus(`Copied:  ${text}  (paste it into Go to Lat Lon or Google Maps; Esc removes the dot)`);
+  const failed = () => showMessage('Copy Lat Lon', `This browser did not allow copying.  The point is ${text}`);
+  const oldWay = () => (copyTextOldWay(text) ? done() : failed());   // For browsers that refuse the clipboard API.
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, oldWay);
+  else oldWay();
+}
+
+/** Copy text through a hidden text box (document.execCommand); true if the browser copied it. */
+function copyTextOldWay(text) {
+  const box = document.createElement('textarea');
+  box.value = text;
+  box.setAttribute('readonly', '');
+  box.style.cssText = 'position:fixed;left:-1000px;top:0;opacity:0';
+  document.body.appendChild(box);
+  box.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  box.remove();
+  canvas.focus();
+  return ok;
 }
 
 /**
@@ -1362,7 +1414,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=59', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=60', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1417,6 +1469,7 @@ function setRouteMode(on) {
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
+  if (on && copyMode) setCopyMode(false);
   routeMode = on;
   routeStart = null;
   routeExtending = false;               // A new Route starts a new route.
@@ -1769,6 +1822,7 @@ canvas.addEventListener('pointerup', (e) => {
     endDrag();
     if (measureMode && !lastDragMoved) addMeasurePoint(p);
     else if (routeMode && !lastDragMoved) routeClick(p);
+    else if (copyMode && !lastDragMoved && data) copyLatLonAt(p);
     else if (idMode && !idBusy && data) identify(p);
   } else if (e.button === 2 && measureMode) {
     setMeasureMode(false);              // Right-click ends measuring.
@@ -1820,6 +1874,7 @@ document.addEventListener('keydown', (e) => {
   if (!ui.toolsMenu.hidden) closeToolsMenu();
   else if (!ui.bmMenu.hidden) closeBookmarkMenu();
   else if (idMode) setIdMode(false);
+  else if (copyMode) setCopyMode(false);
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
   else if (dragMode) setDragMode(false);
@@ -1846,6 +1901,7 @@ ui.id.onclick = () => { closeToolsMenu(); if (data && !idBusy) setIdMode(!idMode
 ui.measure.onclick = () => toggleMeasure(false);
 ui.area.onclick = () => toggleMeasure(true);
 ui.latLon.onclick = askLatLon;
+ui.copyLatLon.onclick = () => { closeToolsMenu(); if (data) setCopyMode(!copyMode); };
 ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMode(!routeMode); };
 // ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
 // other toolbar button.
@@ -1855,6 +1911,7 @@ $('toolbar').addEventListener('click', (e) => {
   if (b !== ui.id && idMode) setIdMode(false);
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
+  if (b !== ui.copyLatLon && copyMode) setCopyMode(false);
   // Route ends with ID, Distance, Window or Drag (zooming and panning keep it on).
   if (routeMode && [ui.id, ui.measure, ui.area, ui.zoomWindow, ui.drag].includes(b)) setRouteMode(false);
 });
@@ -2178,7 +2235,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=59');
+    const m = await import('./testhooks.js?v=60');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

@@ -35,6 +35,9 @@ the same tools as the Windows DrawMap:
 - Go to Lat Lon: type a latitude and longitude and **Go to** centers the map there at the same
   scale, with a pale yellow dot (Esc removes it); the point may be outside the map. Latitude up to
   45 and longitude 65 to 72 west are accepted; the minus sign on the longitude may be left out.
+- Copy Lat Lon: then click a spot on the map; its latitude and longitude are copied as
+  `43.657012, -70.258134` (ready to paste into Go to Lat Lon or Google Maps), the spot gets the
+  pale yellow dot and the tool turns off. Esc or choosing it again cancels it.
 - a scale bar and a north arrow
 - a legend with a check box in front of each layer: a click turns the layer off or on, and the
   choice is remembered in this browser (like the bookmarks) for each data folder
@@ -45,7 +48,7 @@ The toolbar has Full Extent, Zoom In, Zoom Out, the pan buttons, &lt;Prev, Next&
 **Tools ▾** and Open Folder. The **Tools ▾** list has four groups, separated by lines:
 
 1. Find Street…, Find Intersection…, Find Address…, Find Route
-2. Go to Lat Lon…, Measure Distance, Measure Area
+2. Go to Lat Lon…, Copy Lat Lon, Measure Distance, Measure Area
 3. Launch Google Map, Bookmarks ▸
 4. ID
 
@@ -183,6 +186,8 @@ Both versions (web and Windows) can take a location back from Google Maps throug
 
 Notes:
 
+- The other way, from DrawMap to Google Maps: **Tools ▾ → Copy Lat Lon**, click the spot, then
+  paste into Google's search box and press Enter.
 - Do not use Google's **Share** button: its short `maps.app.goo.gl` link does not hold the
   location, and DrawMap says so.
 - In satellite view the address holds a height instead of a zoom level, so DrawMap moves there
