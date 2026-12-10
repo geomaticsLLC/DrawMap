@@ -56,7 +56,7 @@ The toolbar has Full Extent, Zoom In, Zoom Out, the pan buttons, &lt;Prev, Next&
 **Tools ▾** and Open Folder. The **Tools ▾** list has four groups, separated by lines:
 
 1. Find Street…, Find Intersection…, Find Address…, Find Route
-2. Go to Lat Lon…, Copy Lat Lon, Measure Distance, Measure Area
+2. Go to Lat Lon…, Copy Lat Lon, Measure Distance, Measure Area, Drive-Time Area
 3. Launch Google Map, Launch Street View, Manage Bookmarks ▸, Manage Markups…
 4. ID
 
@@ -155,6 +155,15 @@ The Windows version writes them to a small names file, `<shape name>.labels`, be
 file (about 0.8 MB for the Maine roads, whose .DBF file is 70 MB). It is written again when the
 .DBF file or `LABEL_FIELDS` changes. Copy it to the web data folder with the Shape files (and
 run `tools\make-manifest.ps1`): the web version then downloads it instead of the whole .DBF file. Without it, or if it does not match the .DBF file, the web version reads the .DBF file.
+
+### Drive-Time Area
+
+**Tools ▾ → Drive-Time Area** (Windows and web; not the phone version) shows the roads you can drive to from a point in a given time.
+
+- Left-click the starting point, then type one or more numbers of minutes, for example `5, 10, 15` (up to 5 numbers, 120 at most). The point is moved to the nearest drivable road.
+- The roads you can reach are shaded: the shortest time in green, then orange, red, purple and blue. A box lists the miles of road reached in each time.
+- It uses the same road network, speeds, one-way rules and penalties as **Find Route**, so it is there only when Find Route is.
+- Another left-click makes a new area. A right-click ends the tool (the area stays on the map); Esc removes the area.
 
 ### Manage Bookmarks (saved map views)
 

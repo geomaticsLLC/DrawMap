@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=68';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=68';
-import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=68';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=68';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=69';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=69';
+import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=69';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=69';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -40,13 +40,13 @@ const ui = {
   tools: $('btnTools'), toolsMenu: $('toolsMenu'), findItems: $('findItems'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
-  route: $('btnRoute'), routeBox: $('routeBox'),
+  route: $('btnRoute'), routeBox: $('routeBox'), driveTime: $('btnDriveTime'), driveBox: $('driveBox'),
   area: $('btnArea'), latLon: $('btnLatLon'), copyLatLon: $('btnCopyLatLon'), google: $('btnGoogle'), streetView: $('btnStreetView'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=68', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=69', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -265,10 +265,13 @@ async function loadLayers(c) {
 function resetMap() {
   setRouteMode(false);
   clearRoute();
+  if (driveMode) setDriveMode(false);
+  clearDriveArea();
   goTo = null;                         // Lat, Lon dot.
   routeReady = false;
   routeLoadId++;
   ui.route.hidden = true;
+  ui.driveTime.hidden = true;
   closeToolsMenu();
   closeBookmarkMenu();
   setIdMode(false);
@@ -364,6 +367,7 @@ function setZoom(z) {
   for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.copyLatLon, ui.bookmarks, ui.markups, ui.google, ui.streetView, ...ui.pans]) b.disabled = !loaded;
   for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
+  ui.driveTime.disabled = !(loaded && routeReady);
   recordView();
   updateHistoryButtons();
   ui.zoomLabel.textContent = !loaded ? '' : zoomFactor >= 1
@@ -487,6 +491,7 @@ function paint() {
   if (mapImage) drawMapImage();
   if (found) drawFound();
   if (highlight) drawHighlight();
+  drawDriveArea();            // Drive-Time Area.
   drawRoute();
   drawMeasureLine();          // Distance and Area.
   drawMarkups();              // Manage Markups.
@@ -1176,7 +1181,7 @@ function drawLegend(R) {
 // ======================================================================================
 // Modes: ID, Distance, Window and Drag exclude each other.
 function setCursor() {
-  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || copyMode || markupMode);
+  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || copyMode || markupMode || driveMode);
   canvas.classList.toggle('grab', dragMode);
 }
 
@@ -1188,6 +1193,7 @@ function setDragMode(on) {
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
   if (on && markupMode) setMarkupMode(false);
+  if (on && driveMode) setDriveMode(false);
   dragMode = on;
   ui.drag.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -1206,6 +1212,7 @@ function setIdMode(on) {
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
   if (on && markupMode) setMarkupMode(false);
+  if (on && driveMode) setDriveMode(false);
   idMode = on;
   ui.id.setAttribute('aria-pressed', String(on));
   setCursor();
@@ -1219,6 +1226,7 @@ function setMeasureMode(on) {
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
   if (on && markupMode) setMarkupMode(false);
+  if (on && driveMode) setDriveMode(false);
   measureMode = on;
   ui.measure.setAttribute('aria-pressed', String(on && !measureArea));
   ui.area.setAttribute('aria-pressed', String(on && measureArea));
@@ -1239,6 +1247,7 @@ function setZoomWindowMode(on) {
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
   if (on && markupMode) setMarkupMode(false);
+  if (on && driveMode) setDriveMode(false);
   zoomWindowMode = on;
   zoomCornerSet = false;
   ui.zoomWindow.setAttribute('aria-pressed', String(on));
@@ -1308,6 +1317,7 @@ function setCopyMode(on) {
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
   if (on && markupMode) setMarkupMode(false);
+  if (on && driveMode) setDriveMode(false);
   copyMode = on;
   ui.copyLatLon.setAttribute('aria-pressed', String(on));
   showPrompt(on ? COPY_PROMPT : '');
@@ -1437,7 +1447,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=68', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=69', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1461,6 +1471,8 @@ async function startRouting(c) {
   const myLoad = ++routeLoadId;
   ui.route.hidden = false;
   ui.route.disabled = true;
+  ui.driveTime.hidden = false;
+  ui.driveTime.disabled = true;
   if (!c.routing.desc) {
     ui.route.title = `Find Route is not available: the road network file ${c.routing.graphName} was not found in the folder.  ` +
       'Open the same configuration once in the Windows DrawMap to build it, then put it beside the roads Shape file.';
@@ -1482,6 +1494,8 @@ async function startRouting(c) {
   if (myLoad !== routeLoadId) return;
   routeReady = true;
   ui.route.disabled = !data;
+  ui.driveTime.disabled = !data;
+  ui.driveTime.title = 'Left-click a point and enter minutes (for example 5, 10, 15): the roads you can reach in that time are shaded';
   ui.route.title = 'Fastest route: left-click the start point, then the end point; more clicks extend the route';
   loadStatus = base + `   Routing ready (${(res.ms / 1000).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s).`;
   if (ui.status.textContent.startsWith(base)) setStatus(loadStatus);
@@ -1494,6 +1508,7 @@ function setRouteMode(on) {
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && copyMode) setCopyMode(false);
   if (on && markupMode) setMarkupMode(false);
+  if (on && driveMode) setDriveMode(false);
   routeMode = on;
   routeStart = null;
   routeExtending = false;               // A new Route starts a new route.
@@ -1709,6 +1724,182 @@ function drawRouteDot(p, color) {
   ctx.stroke();
 }
 
+// ---- Drive-Time Area ----
+// Left-click a point, then type one or more numbers of minutes (for example 5, 10, 15).  The point
+// is moved to the nearest drivable road and the roads that can be reached from it in each time are
+// shaded: the shortest time green, then orange, red, purple and blue.  A box lists the miles of
+// road in each.  It uses Find Route's road network, speeds, one-way rules and penalties (see
+// driveTime() in routeworker.js).  Another left-click makes a new area; a right-click ends the
+// tool (the area stays on the map); Esc ends it and removes the area.
+const DRIVE_PROMPT = 'Drive-Time Area: left-click the starting point.  Right-click ends the tool; Esc also removes the area.';
+const DRIVE_COLORS = ['rgba(0,170,60,0.86)', 'rgba(255,150,0,0.86)', 'rgba(220,30,30,0.86)', 'rgba(150,60,200,0.86)', 'rgba(0,110,230,0.86)'];
+const DRIVE_COLOR_NAMES = ['green', 'orange', 'red', 'purple', 'blue'];
+const DRIVE_MAX_MINUTES = 120;
+let driveMode = false, driveInfo = null, driveBusy = false, driveMinutesText = '5, 10, 15';
+
+function setDriveMode(on) {
+  if (on && dragMode) setDragMode(false);
+  if (on && idMode) setIdMode(false);
+  if (on && measureMode) setMeasureMode(false);
+  if (on && zoomWindowMode) setZoomWindowMode(false);
+  if (on && routeMode) setRouteMode(false);
+  if (on && copyMode) setCopyMode(false);
+  if (on && markupMode) setMarkupMode(false);
+  driveMode = on;
+  ui.driveTime.setAttribute('aria-pressed', String(on));
+  showPrompt(on ? DRIVE_PROMPT : '');
+  setCursor();
+  positionDriveBox();
+  invalidate();
+}
+
+function clearDriveArea() {
+  driveInfo = null;
+  ui.driveBox.textContent = '';
+  ui.driveBox.hidden = true;
+  invalidate();
+}
+
+/** Esc: end the tool and remove the area. */
+function escapeDrive() {
+  if (driveMode) setDriveMode(false);
+  clearDriveArea();
+}
+
+function positionDriveBox() {
+  let top = ui.prompt.hidden ? 8 : ui.prompt.offsetTop + ui.prompt.offsetHeight + 8;
+  if (!ui.routeBox.hidden) top = ui.routeBox.offsetTop + ui.routeBox.offsetHeight + 8;
+  ui.driveBox.style.top = top + 'px';
+}
+
+/** The numbers in text (commas, spaces or semicolons between them), smallest first: {values} or {error}. */
+function parseDriveMinutes(text) {
+  const values = [];
+  for (const part of text.split(/[\s,;]+/).filter((s) => s.length > 0)) {
+    const v = Number(part);
+    if (!Number.isFinite(v)) return { error: `"${part}" is not a number.` };
+    if (v <= 0 || v > DRIVE_MAX_MINUTES) return { error: `Each number of minutes must be more than 0 and at most ${DRIVE_MAX_MINUTES}.` };
+    if (!values.includes(v)) values.push(v);
+  }
+  if (values.length === 0) return { error: 'Type at least one number of minutes.' };
+  if (values.length > DRIVE_COLORS.length) return { error: `Type at most ${DRIVE_COLORS.length} numbers.` };
+  return { values: values.sort((a, b) => a - b) };
+}
+
+/** Ask for the minutes: the numbers, or null if the user cancels. */
+function askDriveMinutes() {
+  return new Promise((resolve) => {
+    const dlg = $('dtDlg'), input = $('dtMinutes'), note = $('dtNote');
+    let answer = null;
+    input.value = driveMinutesText;
+    note.textContent = '';
+    input.onkeydown = (e) => e.stopPropagation();
+    $('dtOk').onclick = (e) => {
+      e.preventDefault();
+      const r = parseDriveMinutes(input.value);
+      if (r.error) { note.textContent = r.error; return; }
+      answer = r.values;
+      driveMinutesText = r.values.join(', ');
+      dlg.close('ok');
+    };
+    $('dtCancel').onclick = () => dlg.close('cancel');
+    dlg.onclose = () => resolve(answer);
+    dlg.showModal();
+    input.select();
+  });
+}
+
+async function driveClick(p) {
+  if (!routeReady || driveBusy || mapScale <= 0) return;
+  const clicked = screenToLatLon(p);
+  driveBusy = true;
+  try {
+    const s = await routeRequest('snap', clicked);
+    if (!s.point) {
+      showPrompt(`Drive-Time Area: no drivable road within ${MAX_SNAP_FEET.toLocaleString()} ft of that point.  Click another point.`);
+      return;
+    }
+    const minutes = await askDriveMinutes();
+    if (!minutes) return;
+    canvas.classList.add('busy');
+    const info = (await routeRequest('driveTime', { from: clicked, minutes })).info;
+    if (!info.found) {
+      showPrompt('Drive-Time Area: ' + info.message + '  Click another point.');
+      return;
+    }
+    driveInfo = info;
+    if (driveMode) showPrompt(DRIVE_PROMPT);
+    showDriveText();
+    fitDriveArea();
+    invalidate();
+  } catch (err) {
+    showMessage('Drive-Time Area', 'The area could not be worked out: ' + err.message);
+  } finally {
+    driveBusy = false;
+    canvas.classList.remove('busy');
+  }
+}
+
+function showDriveText() {
+  const lines = [`Drive-Time Area from ${driveInfo.start.lat.toFixed(6)}, ${driveInfo.start.lon.toFixed(6)}`];
+  if (driveInfo.snapMeters >= 1) {
+    const ft = driveInfo.snapMeters / 0.3048;
+    lines.push(`(moved ${ft < 528 ? Math.round(ft).toLocaleString() + ' ft' : (ft / 5280).toFixed(1) + ' mi'} to the nearest road)`);
+  }
+  driveInfo.bands.forEach((b, i) => {
+    lines.push(`${String(b.minutes).padStart(4)} min  ${DRIVE_COLOR_NAMES[i].padEnd(7)} ` +
+      `${(b.meters / 1609.344).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mi of road`);
+  });
+  if (!driveInfo.onMainNetwork) lines.push('This road is not joined to the main road network.');
+  ui.driveBox.textContent = lines.join('\n');
+  ui.driveBox.hidden = false;
+  positionDriveBox();
+}
+
+/** Zoom out (keeping the scale if it already fits) so the whole area is on screen. */
+function fitDriveArea() {
+  const c = driveInfo.bands.at(-1).coords;
+  if (c.length < 4) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < c.length; i += 2) {
+    if (c[i] < minX) minX = c[i];
+    if (c[i] > maxX) maxX = c[i];
+    if (c[i + 1] < minY) minY = c[i + 1];
+    if (c[i + 1] > maxY) maxY = c[i + 1];
+  }
+  computeTransform(W, H);
+  const a = toScreen(minX, maxY), b = toScreen(maxX, minY);
+  const m = marginPx();
+  if (a.x >= m && a.y >= m && b.x <= W - m && b.y <= H - m) return;
+  const rectW = Math.max(1, b.x - a.x), rectH = Math.max(1, b.y - a.y);
+  const ratio = Math.min(Math.max(1, W - 2 * m) / rectW, Math.max(1, H - 2 * m) / rectH) * 0.9;
+  centerLon = (minX + maxX) / 2;
+  centerLat = (minY + maxY) / 2;
+  setZoom(zoomFactor * Math.min(1, ratio));
+}
+
+function drawDriveArea() {
+  if (!driveInfo) return;
+  ctx.lineWidth = 6 * dpr;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  // The longest time first, so each shorter time is drawn over it.
+  for (let i = driveInfo.bands.length - 1; i >= 0; i--) {
+    const { coords, starts } = driveInfo.bands[i];
+    ctx.strokeStyle = DRIVE_COLORS[i];
+    ctx.beginPath();
+    for (let k = 0; k < starts.length - 1; k++) {
+      for (let j = starts[k]; j < starts[k + 1]; j++) {
+        const s = toScreen(coords[2 * j], coords[2 * j + 1]);
+        if (j === starts[k]) ctx.moveTo(s.x + dragOffset.x, s.y + dragOffset.y); else ctx.lineTo(s.x + dragOffset.x, s.y + dragOffset.y);
+      }
+    }
+    ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
+  drawRouteDot(driveInfo.start, '#ffffff');
+}
+
 // ---- ID ----
 const ID_PREFER_POINT_FEET = 25;   // A point (intersection) this close to the street found is shown instead.
 
@@ -1848,7 +2039,10 @@ canvas.addEventListener('pointerup', (e) => {
     else if (routeMode && !lastDragMoved) routeClick(p);
     else if (copyMode && !lastDragMoved && data) copyLatLonAt(p);
     else if (markupMode && !lastDragMoved && data) markupClick(p);
+    else if (driveMode && !lastDragMoved && data) driveClick(p);
     else if (idMode && !idBusy && data) identify(p);
+  } else if (e.button === 2 && driveMode) {
+    setDriveMode(false);                // Right-click ends Drive-Time Area (the area stays on the map).
   } else if (e.button === 2 && markupMode) {
     markupFinishLine();                 // Right-click finishes a markup line.
   } else if (e.button === 2 && measureMode) {
@@ -1903,10 +2097,12 @@ document.addEventListener('keydown', (e) => {
   else if (idMode) setIdMode(false);
   else if (copyMode) setCopyMode(false);
   else if (markupMode) setMarkupMode(false);
+  else if (driveMode) escapeDrive();
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
   else if (dragMode) setDragMode(false);
   else if (routeMode || routeLegs.length || routeStart || !ui.routeBox.hidden) escapeRoute();
+  else if (driveInfo) escapeDrive();
   else if (found) clearFound();
   else if (goTo) { goTo = null; invalidate(); }          // Lat, Lon dot.
   else return;
@@ -1931,6 +2127,7 @@ ui.area.onclick = () => toggleMeasure(true);
 ui.latLon.onclick = askLatLon;
 ui.copyLatLon.onclick = () => { closeToolsMenu(); if (data) setCopyMode(!copyMode); };
 ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMode(!routeMode); };
+ui.driveTime.onclick = () => { closeToolsMenu(); if (data && routeReady) setDriveMode(!driveMode); };
 // ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
 // other toolbar button.
 $('toolbar').addEventListener('click', (e) => {
@@ -2300,6 +2497,7 @@ function setMarkupMode(on) {
   if (on && zoomWindowMode) setZoomWindowMode(false);
   if (on && routeMode) setRouteMode(false);
   if (on && copyMode) setCopyMode(false);
+  if (on && driveMode) setDriveMode(false);
   markupMode = on;
   if (!on) markupDraft = null;
   showPrompt(on ? (markupDraft.line ? MARKUP_LINE_PROMPT : MARKUP_POINT_PROMPT) : '');
@@ -2526,7 +2724,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=68');
+    const m = await import('./testhooks.js?v=69');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

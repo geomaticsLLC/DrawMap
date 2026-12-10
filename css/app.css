@@ -136,7 +136,7 @@ body {
   background: #fff;
 }
 /* Route tool: the route's length, time and streets.  As tall as its text (long routes scroll). */
-#routeBox {
+#routeBox, #driveBox {
   position: absolute;
   left: 8px;
   top: 40px;
@@ -153,7 +153,7 @@ body {
   border: 1px solid #767676;
   user-select: text;
 }
-#routeBox[hidden] { display: none; }
+#routeBox[hidden], #driveBox[hidden] { display: none; }
 #routeBox hr { border: 0; border-top: 1px solid #767676; margin: 4px 0; }
 
 /* Start panel */
@@ -236,3 +236,9 @@ dialog .buttons button.left { margin-right: auto; }
 #mkPanel .mkButtons button { font: inherit; min-width: 75px; padding: 3px 10px; }
 #mkDlg label { display: block; }
 #mkNote { color: #b00; min-height: 1em; }
+
+/* Drive-Time Area */
+#dtDlg label { display: block; max-width: 380px; }
+#dtDlg input { width: 100%; box-sizing: border-box; margin-top: 6px; font: inherit; }
+#dtNote { color: #b00; min-height: 1em; max-width: 380px; }
+#map.busy { cursor: progress; }

@@ -337,6 +337,63 @@ export class Router {
     return r;
   }
 
+  /**
+   * Drive-Time Area: every way of driving onto an edge that starts within maxSeconds of snapped
+   * point a (Dijkstra by travel time, the same costs and one-way rules as route()), as
+   * {edge, startOffset, forward, startSeconds, secondsPerMeter} (typed arrays, one entry each).
+   * How far along the edge a time limit reaches is (limit - startSeconds) / secondsPerMeter, up
+   * to the edge's end.  The same as Reach in the Windows DrawMap's Router.vb.
+   */
+  reach(a, maxSeconds) {
+    const g = this.g, cost = this.cost, geomLen = this.geomLen, gScore = this.gScore, stamp = this.stamp;
+    const cur = ++this.curStamp;
+    let cap = 1024, n = 0;
+    let edge = new Int32Array(cap), startOffset = new Float64Array(cap), forward = new Uint8Array(cap);
+    let startSeconds = new Float64Array(cap), secondsPerMeter = new Float64Array(cap);
+    const add = (e, off, fwd, secs) => {
+      if (n === cap) {
+        cap *= 2;
+        const grow = (arr, T) => { const b = new T(cap); b.set(arr); return b; };
+        edge = grow(edge, Int32Array); startOffset = grow(startOffset, Float64Array); forward = grow(forward, Uint8Array);
+        startSeconds = grow(startSeconds, Float64Array); secondsPerMeter = grow(secondsPerMeter, Float64Array);
+      }
+      edge[n] = e; startOffset[n] = off; forward[n] = fwd ? 1 : 0; startSeconds[n] = secs;
+      secondsPerMeter[n] = geomLen[e] > 0 ? cost[e] / geomLen[e] : 0;
+      n++;
+    };
+    const heap = new Heap();
+    const relax = (node, score) => {
+      if (score > maxSeconds) return;
+      if (stamp[node] === cur && gScore[node] <= score) return;
+      stamp[node] = cur;
+      gScore[node] = score;
+      heap.push(node, score);
+    };
+    const ea = a.edge;
+    const offA = Math.max(0, Math.min(geomLen[ea], a.offset));
+    const fracA = geomLen[ea] > 0 ? offA / geomLen[ea] : 0;
+    if (canTravel(g, ea, true)) { add(ea, offA, true, 0); relax(g.edgeTo[ea], cost[ea] * (1 - fracA)); }
+    if (canTravel(g, ea, false)) { add(ea, offA, false, 0); relax(g.edgeFrom[ea], cost[ea] * fracA); }
+    const adjStart = this.adjStart, adjEdge = this.adjEdge, adjFwd = this.adjFwd;
+    while (heap.pop()) {
+      const u = heap.topNode, f = heap.topPri;
+      if (f > gScore[u] + 1e-9) continue;                           // Stale queue entry.
+      for (let k = adjStart[u]; k < adjStart[u + 1]; k++) {
+        const e = adjEdge[k], fwd = adjFwd[k] === 1;
+        add(e, fwd ? 0 : geomLen[e], fwd, f);
+        relax(fwd ? g.edgeTo[e] : g.edgeFrom[e], f + cost[e]);
+      }
+    }
+    return { count: n, edge, startOffset, forward, startSeconds, secondsPerMeter };
+  }
+
+  /** The line of edge e from one offset (meters) to another: {pathX, pathY}. */
+  edgePart(e, fromOffset, toOffset) {
+    const r = { pathX: [], pathY: [], edgeMeters: [] };
+    this.appendPartial(e, fromOffset, toOffset, r);
+    return r;
+  }
+
   /** Add the part of edge e between two offsets (either direction) to the route line. */
   appendPartial(e, fromOffset, toOffset, r) {
     const g = this.g;

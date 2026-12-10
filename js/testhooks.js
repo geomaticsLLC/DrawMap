@@ -3,8 +3,8 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=68';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=68';
+import { HttpFolder, folderFromFileList } from './sources.js?v=69';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=69';
 
 export function install(app) {
   const t = {
@@ -171,7 +171,11 @@ export function install(app) {
         if (r > b + 80 && g > b + 20 && r - g < 90) orange++;
       }
       return { black, blue, orange };
-    },    /** Route tool: random routes through the same code the Route tool uses (counts only). */
+    },    /** Drive-Time Area: areas from random points, checked against Find Route (counts only). */
+    async driveTimeTest(n = 40) {
+      return (await app.routeRequest('driveTimeTest', { n })).lines;
+    },
+    /** Route tool: random routes through the same code the Route tool uses (counts only). */
     async routeTest(n = 200) {
       return (await app.routeRequest('routeTest', { n })).lines;
     },

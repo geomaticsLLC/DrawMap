@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrawMap</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffcc'/%3E%3Cpath d='M1 12 L6 6 L10 9 L15 3' stroke='gray' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='6' cy='6' r='1.6' fill='red'/%3E%3Ccircle cx='10' cy='9' r='1.6' fill='red'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/app.css?v=68">
+  <link rel="stylesheet" href="css/app.css?v=69">
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Map tools">
@@ -31,7 +31,7 @@
     <span class="sep"></span>
     <!-- Tools: a drop-down list.  The Find items (one per layer with LOOKUP_FIELDS) are added by app.js. -->
     <span class="menuWrap" id="toolsWrap">
-      <button id="btnTools" class="id" aria-haspopup="menu" aria-expanded="false" title="Find Street, Find Intersection, Find Address, Find Route, Go to Lat Lon, Copy Lat Lon, Measure Distance, Measure Area, Launch Google Map, Launch Street View, Manage Bookmarks, Manage Markups and ID" disabled>Tools &#9662;</button>
+      <button id="btnTools" class="id" aria-haspopup="menu" aria-expanded="false" title="Find Street, Find Intersection, Find Address, Find Route, Go to Lat Lon, Copy Lat Lon, Measure Distance, Measure Area, Drive-Time Area, Launch Google Map, Launch Street View, Manage Bookmarks, Manage Markups and ID" disabled>Tools &#9662;</button>
       <div id="toolsMenu" class="dropMenu" role="menu" hidden>
         <div id="findItems"></div>
         <button id="btnRoute" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Fastest route: left-click the start point, then the end point; more clicks extend the route" disabled hidden>Find Route</button>
@@ -40,6 +40,7 @@
         <button id="btnCopyLatLon" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Click a spot on the map to copy its latitude and longitude" disabled>Copy Lat Lon</button>
         <button id="btnMeasure" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Measure distances: left-click points, right-click or ESC to finish" disabled>Measure Distance</button>
         <button id="btnArea" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Measure an area: left-click the corners, right-click or ESC to finish" disabled>Measure Area</button>
+        <button id="btnDriveTime" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Drive-Time Area: loading the road network..." disabled hidden>Drive-Time Area</button>
         <hr class="menuSep" role="separator">
         <button id="btnGoogle" class="menuItem" role="menuitem" title="Open Google Maps in a new tab at the center of this view, at about the same scale" disabled>Launch Google Map</button>
         <button id="btnStreetView" class="menuItem" role="menuitem" title="Open Google Street View in a new tab at the center of this view (the nearest street photo)" disabled>Launch Street View</button>
@@ -61,6 +62,7 @@
     <div id="prompt" hidden></div>
     <textarea id="measureBox" readonly hidden tabindex="-1"></textarea>
     <pre id="routeBox" hidden></pre>
+    <pre id="driveBox" hidden></pre>
     <!-- Manage Markups: the list, with New and Delete. -->
     <div id="mkPanel" hidden>
       <div class="mkHead"><span>Manage Markups</span><button type="button" id="mkClose" title="Close">&#10005;</button></div>
@@ -92,11 +94,20 @@
     <span id="coordText"></span>
   </div>
 
+  <dialog id="dtDlg">
+    <form method="dialog">
+      <h2>Drive-Time Area</h2>
+      <label for="dtMinutes">Minutes of driving (one or more, for example 5, 10, 15; up to 5 numbers, 120 at most):</label>
+      <input type="text" id="dtMinutes" size="30">
+      <div id="dtNote" class="note"></div>
+      <div class="buttons"><button value="ok" id="dtOk">OK</button><button type="button" id="dtCancel">Cancel</button></div>
+    </form>
+  </dialog>
   <dialog id="mkDlg">
     <form method="dialog">
       <h2>New Markup</h2>
       <label><input type="radio" name="mkKind" id="mkPoint" checked> Point: one click on the map</label>
-      <label><input type="radio" name="mkKind" id="mkLine"> Line: one or more left-clicks, right-click to end</label>
+      <label><input type="radio" name="mkKind" id="mkLine"> Line: two or more left-clicks, right-click to end</label>
       <label>Text: <input type="text" id="mkText" maxlength="200" size="36"></label>
       <div id="mkNote" class="note"></div>
       <div class="buttons"><button value="ok" id="mkOk">OK</button><button type="button" id="mkCancel">Cancel</button></div>
@@ -172,6 +183,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=68"></script>
+  <script type="module" src="js/app.js?v=69"></script>
 </body>
 </html>
