@@ -207,6 +207,8 @@ dialog .buttons button.left { margin-right: auto; }
 #recordTable th { background: #f3f3f3; position: sticky; top: 0; }
 #recordTable td:first-child { white-space: nowrap; width: 160px; }
 #msgDlg { max-width: min(700px, 95vw); }
+#noteDlg { padding: 16px 24px; }
+#noteDlg p { margin: 8px 0 0; font-size: 15px; }
 #msgText { white-space: pre-wrap; font: inherit; margin: 0; }
 #cfgSelect { font: inherit; min-width: 320px; }
 #lookupTable { border-collapse: collapse; min-width: 420px; }
