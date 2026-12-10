@@ -32,7 +32,9 @@ the same tools as the Windows DrawMap:
   says so or shows its map. Like Launch Google Map, this sends only the map center to Google.
 - Find Route (when the data has a road network): the fastest route between two clicked points; each
   further click adds a leg, listed with its streets and the running total in miles. Esc removes it.
-- Measure Distance: segment and total distances in feet and miles
+- Measure Distance: each segment's bearing and distance, and the total distance, in feet and
+  miles; for example `Segment 1 N45.7388E, 1,089 ft (0.21 mi.)`. The bearing is a quadrant
+  bearing on the ellipsoid: N or S, degrees with four decimals, then E or W
 - Measure Area: click the corners of a polygon; its area is shown in square feet, acres and square miles
   (on the ellipsoid, using an equal-area projection)
 - Go to Lat Lon: type a latitude and longitude and **Go to** centers the map there at the same

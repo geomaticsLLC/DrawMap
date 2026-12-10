@@ -212,6 +212,43 @@ export function geodeticDistance(lat1, lon1, lat2, lon2) {
   return b * bigA * (sigma - deltaSigma);
 }
 
+/**
+ * Geodetic forward azimuth in degrees (0 to < 360, clockwise from north) from the first point
+ * to the second (Vincenty inverse, WGS 84), or 0 for the same point.
+ */
+export function geodeticAzimuth(lat1, lon1, lat2, lon2) {
+  const L = (lon2 - lon1) * DEG;
+  const u1 = Math.atan((1 - F) * Math.tan(lat1 * DEG));
+  const u2 = Math.atan((1 - F) * Math.tan(lat2 * DEG));
+  const sinU1 = Math.sin(u1), cosU1 = Math.cos(u1), sinU2 = Math.sin(u2), cosU2 = Math.cos(u2);
+  let lambda = L, iter = 0;
+  for (;;) {
+    const sinL = Math.sin(lambda), cosL = Math.cos(lambda);
+    const sinSigma = Math.sqrt((cosU2 * sinL) ** 2 + (cosU1 * sinU2 - sinU1 * cosU2 * cosL) ** 2);
+    if (sinSigma === 0) return 0;                       // Same point.
+    const cosSigma = sinU1 * sinU2 + cosU1 * cosU2 * cosL;
+    const sigma = Math.atan2(sinSigma, cosSigma);
+    const sinAlpha = cosU1 * cosU2 * sinL / sinSigma;
+    const cosSqAlpha = 1 - sinAlpha * sinAlpha;
+    const cos2SigmaM = cosSqAlpha !== 0 ? cosSigma - 2 * sinU1 * sinU2 / cosSqAlpha : 0;
+    const C = F / 16 * cosSqAlpha * (4 + F * (4 - 3 * cosSqAlpha));
+    const prev = lambda;
+    lambda = L + (1 - C) * F * sinAlpha * (sigma + C * sinSigma * (cos2SigmaM + C * cosSigma * (-1 + 2 * cos2SigmaM * cos2SigmaM)));
+    if (Math.abs(lambda - prev) < 1e-12 || ++iter > 200) break;
+  }
+  const az = Math.atan2(cosU2 * Math.sin(lambda), cosU1 * sinU2 - sinU1 * cosU2 * Math.cos(lambda)) / DEG;
+  return (az + 360) % 360;
+}
+
+/** "N45.1234E": an azimuth (degrees clockwise from north) as a quadrant bearing, four decimals. */
+export function quadrantBearing(azimuth) {
+  const az = ((azimuth % 360) + 360) % 360;
+  const ns = az <= 90 || az >= 270 ? 'N' : 'S';
+  const ew = az < 180 ? 'E' : 'W';
+  const angle = az <= 90 ? az : az < 180 ? 180 - az : az < 270 ? az - 180 : 360 - az;
+  return `${ns}${angle.toFixed(4)}${ew}`;
+}
+
 function haversine(lat1, lon1, lat2, lon2) {
   const r = 6371008.8;
   const dLat = (lat2 - lat1) * DEG, dLon = (lon2 - lon1) * DEG;
