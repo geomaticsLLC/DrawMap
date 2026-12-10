@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=58';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=59';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -32,6 +32,7 @@ self.onmessage = async (e) => {
     else if (m.type === 'addressTest') addressTest(m);
     else if (m.type === 'labelBuild') await labelBuild(m);
     else if (m.type === 'labelTest') labelTest(m);
+    else if (m.type === 'labelHash') labelHash(m);
     else if (m.type === 'renderTest') renderTest(m);
     else if (m.type === 'idTest') await idTest(m);
   } catch (err) {
@@ -180,7 +181,7 @@ async function loadLayer(lc, box, whole, progress) {
     utmZone: utmZoneFromPrj(prj),
     webMercator: isWebMercatorPrj(prj),   // WGS_1984_Web_Mercator_Auxiliary_Sphere: always meters.
     tm: transverseMercatorFromPrj(prj),   // State Plane (Transverse Mercator, not UTM): always the .PRJ unit.
-    recordsRead: 0, symbolType: lc.symbolType, dbf: lc.files.dbf, cpg: lc.files.cpg, dbfHeader: null,
+    recordsRead: 0, symbolType: lc.symbolType, dbf: lc.files.dbf, cpg: lc.files.cpg, labelsFile: lc.files.labels || null, dbfHeader: null,
   };
   if (POINT_TYPES.includes(shapeType)) L.isLine = false;
   else if (LINE_TYPES.includes(shapeType)) L.isLine = true;
@@ -411,10 +412,10 @@ function drawMap(v, symbols, background) {
     if (L.isLine) drawLines(ctx, L, v, s.sizePx, s.color);
     else stampPoints(ctx, L, v, s.sizePx, s.color, L.symbolType);
   }
-  // Labels on top of every layer (LAYERn_LABEL_FIELDS), below their LABEL_SCALE.
+  // Labels on top of every layer (LAYERn_LABEL_FIELDS), at their LABEL_SCALE or closer.
   for (let k = layers.length - 1; k >= 0; k--) {
     const L = layers[k], s = symbols[k];
-    if (s.hidden || !s.label || !L.labels || feetPerInch(v, s.label.dpi) >= s.label.scale) continue;
+    if (s.hidden || !s.label || !L.labels || feetPerInch(v, s.label.dpi) > s.label.scale) continue;
     drawLabels(ctx, L, v, s.label.dpi);
   }
   return canvas;
@@ -422,12 +423,12 @@ function drawMap(v, symbols, background) {
 
 // ======================================================================================
 // Labels along the lines (LAYERn_LABEL_FIELDS): the same rules as MainForm.Labels.vb in the
-// Windows DrawMap.  The text is the fields joined with spaces, read from the DBF file once
-// (labelBuild).  A "run" is a stretch of a line whose pieces all point within LABEL_TURN_DEG of
+// Windows DrawMap.  The text is the fields joined with spaces, read once (labelBuild) from the
+// small names file <shape name>.labels that the Windows DrawMap writes, or from the .DBF file.  A "run" is a stretch of a line whose pieces all point within LABEL_TURN_DEG of
 // its first piece and lie inside the image; a run long enough for its text is a candidate,
 // centered just above the run's chord, turned to its direction and kept upright.  Longest runs first; a
 // candidate is left out when its box overlaps a placed label, or the same text is placed less
-// than LABEL_REPEAT_IN (or twice the text's width) away.  Dark gray with a white halo.
+// than LABEL_REPEAT_IN (or twice the text's width) away.  Black with a white halo.
 const LABEL_POINTS = 8;
 const LABEL_TURN_DEG = 20;
 const LABEL_REPEAT_IN = 3;
@@ -454,6 +455,16 @@ async function labelBuild(m) {
   });
   const featOf = new Int32Array(hd.numRecords + 1).fill(-1);
   for (let i = 0; i < L.featRec.length; i++) if (L.featRec[i] <= hd.numRecords) featOf[L.featRec[i]] = i;
+  // The small names file (<shape name>.labels), if there is one for this .DBF and these fields.
+  if (L.labelsFile && !m.ignoreFile) {
+    const labels = await readLabelsFile(L.labelsFile, hd.numRecords, L.dbf.size, m.fields, featOf, L.featRec.length);
+    if (labels) {
+      L.labels = labels.texts;
+      self.postMessage({ type: 'labelBuilt', id: m.id, features: labels.texts.length, withText: labels.withText,
+        source: 'labels file', bytes: L.labelsFile.size, ms: performance.now() - t0 });
+      return;
+    }
+  }
   const text = (buf, o, f) => hd.decoder.decode(buf.subarray(o + f.offset, o + f.offset + f.length)).replace(/\0/g, '').trim();
   const labels = new Array(L.featRec.length).fill(null), same = new Map();
   const reader = new SequentialReader(src, hd.headerLength);
@@ -472,7 +483,47 @@ async function labelBuild(m) {
     withText++;
   }
   L.labels = labels;
-  self.postMessage({ type: 'labelBuilt', id: m.id, features: labels.length, withText, ms: performance.now() - t0 });
+  self.postMessage({ type: 'labelBuilt', id: m.id, features: labels.length, withText, source: 'dbf', bytes: L.dbf.size, ms: performance.now() - t0 });
+}
+
+/**
+ * Read a names file written by the Windows DrawMap (MainForm.Labels.vb, SaveLabelsFile): every
+ * DBF record's label text, about 1 MB instead of the whole .DBF.  Returns {texts (one per
+ * feature), withText}, or null when the file does not match the .DBF (record count, size) or the
+ * fields, so the caller reads the .DBF instead.
+ */
+async function readLabelsFile(desc, numRecords, dbfSize, fields, featOf, numFeatures) {
+  try {
+    const src = openSource(desc);
+    const buf = await src.read(0, src.size);
+    const dv = new DataView(buf), u8 = new Uint8Array(buf), utf8 = new TextDecoder('utf-8');
+    if (buf.byteLength < 32 || String.fromCharCode(...u8.subarray(0, 8)) !== 'DMLABEL1') return null;
+    if (dv.getInt32(8, true) !== numRecords || dv.getFloat64(12, true) !== dbfSize) return null;
+    const fl = dv.getInt32(20, true);
+    let p = 24 + fl;
+    if (utf8.decode(u8.subarray(24, p)) !== fields.join(',').toUpperCase()) return null;
+    const numTexts = dv.getInt32(p, true), width = dv.getInt32(p + 4, true);
+    p += 8;
+    const list = new Array(numTexts + 1);
+    list[0] = null;
+    for (let k = 1; k <= numTexts; k++) {
+      const n = dv.getUint16(p, true);
+      list[k] = utf8.decode(u8.subarray(p + 2, p + 2 + n));
+      p += 2 + n;
+    }
+    if (p + numRecords * width > buf.byteLength) return null;
+    const texts = new Array(numFeatures).fill(null);
+    let withText = 0;
+    for (let r = 1; r <= numRecords; r++, p += width) {
+      const fi = featOf[r];
+      if (fi < 0) continue;
+      const k = width === 2 ? dv.getUint16(p, true) : dv.getInt32(p, true);
+      if (k > 0 && k <= numTexts) { texts[fi] = list[k]; withText++; }
+    }
+    return { texts, withText };
+  } catch {
+    return null;                                            // Unreadable: use the .DBF.
+  }
 }
 
 function labelFont(dpi) {
@@ -565,7 +616,11 @@ function labelsOverlap(p, q, pad) {
   return true;
 }
 
-function drawLabels(ctx, L, v, dpi) {
+function drawLabels(mapCtx, L, v, dpi) {
+  // On their own transparent layer: text drawn straight onto the opaque map image gets the
+  // browser's color-fringed (LCD) smoothing, which shows black letters with blue and orange edges.
+  const layer = new OffscreenCanvas(v.width, v.height);
+  const ctx = layer.getContext('2d');
   const em = (LABEL_POINTS * dpi) / 72;
   ctx.font = labelFont(dpi);
   const placed = placeLabels(L, v, dpi, (t) => ({ w: ctx.measureText(t).width, h: em }));
@@ -574,7 +629,7 @@ function drawLabels(ctx, L, v, dpi) {
   ctx.lineJoin = 'round';
   ctx.lineWidth = (3 * dpi) / 96;
   ctx.strokeStyle = 'rgb(255,255,255)';
-  ctx.fillStyle = 'rgb(40,40,40)';
+  ctx.fillStyle = 'rgb(0,0,0)';
   for (const lp of placed) {
     ctx.save();
     ctx.translate(lp.x, lp.y);
@@ -583,10 +638,22 @@ function drawLabels(ctx, L, v, dpi) {
     ctx.fillText(lp.text, 0, 0);
     ctx.restore();
   }
+  if (placed.length) mapCtx.drawImage(layer, 0, 0);
+}
+
+/** Test mode: a hash of layer m.layerIndex's label texts (one per feature), to compare sources without listing them. */
+function labelHash(m) {
+  let h = 2166136261, n = 0;
+  for (const t of layers[m.layerIndex].labels || []) {
+    const s = t === null ? '\u0000' : t + '\u0001';
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    if (t !== null) n++;
+  }
+  self.postMessage({ type: 'labelHashResult', id: m.id, hash: h, withText: n });
 }
 
 /**
- * Test mode: place the labels of layer m.layerIndex in m.n views at 150 feet to the inch, each
+ * Test mode: place the labels of layer m.layerIndex in m.n views just inside m.scale feet to the inch, each
  * centered on a line spread through the layer.  Counts and timings only (no texts).
  */
 function labelTest(m) {
@@ -598,7 +665,7 @@ function labelTest(m) {
   const step = Math.max(1, Math.floor(L.featRec.length / m.n));
   for (let f = 0; f < L.featRec.length && out.views < m.n; f += step) {
     const b = 4 * f, lon = (L.featBox[b] + L.featBox[b + 2]) / 2, lat = (L.featBox[b + 1] + L.featBox[b + 3]) / 2;
-    const ky = METERS_PER_DEGREE / ((150 * 0.3048) / dpi), kx = ky * Math.cos((lat * Math.PI) / 180);
+    const ky = METERS_PER_DEGREE / ((0.999 * m.scale * 0.3048) / dpi), kx = ky * Math.cos((lat * Math.PI) / 180);
     const v = { kx, ky, ox: W / 2 - lon * kx, oy: H / 2 + lat * ky, width: W, height: H };
     const t0 = performance.now();
     const placed = placeLabels(L, v, dpi, measure);

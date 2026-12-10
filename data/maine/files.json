@@ -42,7 +42,7 @@
     {
         "name":  "DrawMap_LinesAndPoints.txt",
         "kind":  "file",
-        "size":  2369
+        "size":  2432
     },
     {
         "name":  "General_Zones.dbf",
@@ -103,6 +103,11 @@
         "name":  "ME_E911ROADS.DBF",
         "kind":  "file",
         "size":  73453322
+    },
+    {
+        "name":  "ME_E911ROADS.labels",
+        "kind":  "file",
+        "size":  839428
     },
     {
         "name":  "ME_E911ROADS.prj",

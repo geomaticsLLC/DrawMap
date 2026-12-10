@@ -41,8 +41,8 @@
 //   LAYERn_LABEL_FIELDS    Line layers: label the lines with these DBF fields, joined with spaces
 //                          (e.g. StreetName,Suffix).  Labels follow the lines; overlapping labels
 //                          and repeats of a name close together are left out.
-//   LAYERn_LABEL_SCALE     Labels are shown when the map scale is less than this many feet to the
-//                          inch on screen (default 200).
+//   LAYERn_LABEL_SCALE     Labels are shown when the map scale is this many feet to the inch on
+//                          screen or less, that is, zoomed in at least that far (default 200).
 //   MAP_BACKGROUND_COLOR   Map background color, written the same way.  Default WHITE.
 //   LOWER_LEFT_LAT_LON     One corner of the extract box: Lat,Lon in decimal degrees.
 //   UPPER_RIGHT_LAT_LON    The opposite corner.  If both are left out, the whole Shape files
@@ -241,7 +241,7 @@ function readLayer(n, value, errors) {
     number: n, name: key, shapePath: value(key), symbolType: 'DOT', symbolTypeGiven: false,
     symbolSizeMm: 1.0, color: [255, 0, 0], lookupFields: [], lookupSearch: [], lookupSort: [], lookupLabel: '', lookupOrder: n, lookupSuffix: '',
     address: null,   // Find Address: {ranges: [4 fields], street: [fields], town: field or '', label, order}
-    labelFields: [], labelScale: 200,   // Labels along the lines: DBF fields, shown below labelScale feet per inch.
+    labelFields: [], labelScale: 200,   // Labels along the lines: DBF fields, shown at labelScale feet per inch or less.
   };
   const fieldList = (k) => {
     const s = value(`${key}${k}`);

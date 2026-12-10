@@ -3,8 +3,8 @@
 // data folder and offers window.drawmapTest for automated checks; every check reports counts
 // and timings only, never the contents of the files.
 
-import { HttpFolder, folderFromFileList } from './sources.js?v=58';
-import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=58';
+import { HttpFolder, folderFromFileList } from './sources.js?v=59';
+import { utmToLatLon, latLonToUtm, geodeticDistance } from './geo.js?v=59';
 
 export function install(app) {
   const t = {
@@ -129,16 +129,49 @@ export function install(app) {
       const r = (await app.request('addressTest', { layerIndex, n })).result;
       return { segments: built.segments, streets: built.streets, buildMs: Math.round(built.ms), ...r };
     },
-    /** Labels: placed in n views at 150 feet to the inch (counts only; see labelTest in worker.js). */
+    /** Labels: placed in n views at the layer's LABEL_SCALE (counts only; see labelTest in worker.js). */
     async labelTest(n = 300) {
       const s = app.getState();
       const layerIndex = s.cfg.layers.findIndex((lc) => lc.labelFields.length > 0);
       if (layerIndex < 0) return { error: 'No layer has LABEL_FIELDS.' };
-      const built = await app.request('labelBuild', { layerIndex, fields: s.cfg.layers[layerIndex].labelFields });
-      const r = (await app.request('labelTest', { layerIndex, n })).result;
-      return { features: built.features, withText: built.withText, readMs: Math.round(built.ms), ...r };
+      const fields = s.cfg.layers[layerIndex].labelFields;
+      // The same texts from the .DBF file and from the names file (hashes only).
+      const fromDbf = await app.request('labelBuild', { layerIndex, fields, ignoreFile: true });
+      const hashDbf = await app.request('labelHash', { layerIndex });
+      const built = await app.request('labelBuild', { layerIndex, fields });
+      const hashUsed = await app.request('labelHash', { layerIndex });
+      const r = (await app.request('labelTest', { layerIndex, n, scale: s.cfg.layers[layerIndex].labelScale })).result;
+      const sameTexts = hashDbf.hash === hashUsed.hash && hashDbf.withText === hashUsed.withText;
+      return { features: built.features, withText: built.withText, source: built.source, bytes: built.bytes, readMs: Math.round(built.ms),
+        dbfReadMs: Math.round(fromDbf.ms), sameTextsAsDbf: sameTexts, ...r, pass: r.pass && sameTexts };
     },
-    /** Route tool: random routes through the same code the Route tool uses (counts only). */
+    /**
+     * Labels: the worker draws a 1600 x 1000 view centered on lon, lat at ftPerInch, and the
+     * pixels are counted: black, blue-tinted and orange-tinted (color fringes on the letters).
+     * Counts only.
+     */
+    async labelColors(lon, lat, ftPerInch = 400) {
+      const s = app.getState(), W = 1600, H = 1000, dpi = 96 * s.dpr;
+      const ky = 111320 / ((ftPerInch * 0.3048) / dpi), kx = ky * Math.cos((lat * Math.PI) / 180);
+      const view = { kx, ky, ox: W / 2 - lon * kx, oy: H / 2 + lat * ky, width: W, height: H, dpr: s.dpr, vis: 'test', labels: -1 };
+      const bg = [255, 255, 220];
+      // Only the labeled layer, so other layers' colors are not counted.
+      const k = s.cfg.layers.findIndex((lc) => lc.labelFields.length > 0);
+      const symbols = s.symbols.map((sym, j) => (j === k ? sym : { ...sym, hidden: true }));
+      const res = await app.request('render', { view, symbols, background: bg });
+      const c = new OffscreenCanvas(W, H), ctx = c.getContext('2d');
+      ctx.drawImage(res.bitmap, 0, 0);
+      res.bitmap.close();
+      const d = ctx.getImageData(0, 0, W, H).data;
+      let black = 0, blue = 0, orange = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i + 1], b = d[i + 2];
+        if (r < 20 && g < 20 && b < 20) black++;
+        if (b > r + 60 && b > g + 60 && r + g + b < 400) blue++;
+        if (r > b + 80 && g > b + 20 && r - g < 90) orange++;
+      }
+      return { black, blue, orange };
+    },    /** Route tool: random routes through the same code the Route tool uses (counts only). */
     async routeTest(n = 200) {
       return (await app.routeRequest('routeTest', { n })).lines;
     },

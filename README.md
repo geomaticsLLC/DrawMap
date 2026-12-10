@@ -115,6 +115,36 @@ LAYER3_FILL_OPACITY=40
 A fill hides the layers drawn under it. Lower layer numbers are drawn on top, so a filled
 layer is usually the last one.
 
+### Labels along lines (LABEL_FIELDS)
+
+A line layer can show labels, such as street names, when you zoom in (both versions):
+
+```
+LAYER2_LABEL_FIELDS=StreetName,Suffix
+LAYER2_LABEL_SCALE=500
+```
+
+| Setting | Meaning |
+|---|---|
+| `LAYERn_LABEL_FIELDS` | The fields that make the label, joined with spaces (`Main` + `St` = `Main St`). Line layers only. |
+| `LAYERn_LABEL_SCALE` | Labels are shown when the map scale is this many feet to the inch on screen or less, that is, zoomed in at least that far (default 200). |
+
+Each label is black with a white halo, follows the direction of its line, sits just above it and is never upside down.
+To keep the map readable, some labels are left out:
+
+- Labels go first on the longest straight stretches of line.
+- A label that would overlap one already placed is left out.
+- A name is not repeated within about 3 inches on the screen.
+- A short or winding piece of line too short for its text gets no label.
+
+Labels are drawn on top of every layer and are hidden with their layer in the legend. The
+label texts are read once, after the map has loaded.
+
+The Windows version writes them to a small names file, `<shape name>.labels`, beside the Shape
+file (about 0.8 MB for the Maine roads, whose .DBF file is 70 MB). It is written again when the
+.DBF file or `LABEL_FIELDS` changes. Copy it to the web data folder with the Shape files (and
+run `tools\make-manifest.ps1`): the web version then downloads it instead of the whole .DBF file. Without it, or if it does not match the .DBF file, the web version reads the .DBF file.
+
 ### Bookmarks (saved map views)
 
 Use **Tools ▾ → Bookmarks** to save a map view under a name and go back to it later. Both versions have it.
