@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=61';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=61';
-import { geodeticDistance } from './geo.js?v=61';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=61';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=62';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=62';
+import { geodeticDistance } from './geo.js?v=62';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=62';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -41,12 +41,12 @@ const ui = {
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
   route: $('btnRoute'), routeBox: $('routeBox'),
-  area: $('btnArea'), latLon: $('btnLatLon'), copyLatLon: $('btnCopyLatLon'), google: $('btnGoogle'),
+  area: $('btnArea'), latLon: $('btnLatLon'), copyLatLon: $('btnCopyLatLon'), google: $('btnGoogle'), streetView: $('btnStreetView'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=61', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=62', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -358,7 +358,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.copyLatLon, ui.bookmarks, ui.google, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.copyLatLon, ui.bookmarks, ui.google, ui.streetView, ...ui.pans]) b.disabled = !loaded;
   for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
   recordView();
@@ -1427,7 +1427,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=61', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=62', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2197,6 +2197,19 @@ ui.google.onclick = () => {
   closeToolsMenu();
   window.open(googleMapUrl().url, '_blank', 'noopener');
 };
+/**
+ * Street View: Google Street View at the center of this view.  Google shows the street photo
+ * nearest that point (Google's Maps URLs, map_action=pano); where there is none close by, Google
+ * says so or shows its map.
+ */
+function streetViewUrl() {
+  return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${centerLat.toFixed(6)},${centerLon.toFixed(6)}`;
+}
+ui.streetView.onclick = () => {
+  if (!data) return;
+  closeToolsMenu();
+  window.open(streetViewUrl(), '_blank', 'noopener');
+};
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#toolsWrap')) return;
   if (!ui.toolsMenu.hidden) closeToolsMenu();
@@ -2248,7 +2261,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=61');
+    const m = await import('./testhooks.js?v=62');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

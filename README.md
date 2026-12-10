@@ -27,6 +27,9 @@ the same tools as the Windows DrawMap:
   times DrawMap's. This sends the map center to Google; nothing else leaves your computer.
   To come back to where you are in Google Maps, see
   [Copying a location from Google Maps](#copying-a-location-from-google-maps) below.
+- Launch Street View (on the **Tools** menu): opens Google Street View in a new tab at the center
+  of the map, showing the street photo nearest that point. Where there is none close by, Google
+  says so or shows its map. Like Launch Google Map, this sends only the map center to Google.
 - Find Route (when the data has a road network): the fastest route between two clicked points; each
   further click adds a leg, listed with its streets and the running total in miles. Esc removes it.
 - Measure Distance: segment and total distances in feet and miles
@@ -49,7 +52,7 @@ The toolbar has Full Extent, Zoom In, Zoom Out, the pan buttons, &lt;Prev, Next&
 
 1. Find Street…, Find Intersection…, Find Address…, Find Route
 2. Go to Lat Lon…, Copy Lat Lon, Measure Distance, Measure Area
-3. Launch Google Map, Bookmarks ▸
+3. Launch Google Map, Launch Street View, Bookmarks ▸
 4. ID
 
 A tool that stays on (Find Route, Measure Distance, Measure Area, ID) shows as pressed in the
