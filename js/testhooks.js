@@ -129,6 +129,15 @@ export function install(app) {
       const r = (await app.request('addressTest', { layerIndex, n })).result;
       return { segments: built.segments, streets: built.streets, buildMs: Math.round(built.ms), ...r };
     },
+    /** Labels: placed in n views at 150 feet to the inch (counts only; see labelTest in worker.js). */
+    async labelTest(n = 300) {
+      const s = app.getState();
+      const layerIndex = s.cfg.layers.findIndex((lc) => lc.labelFields.length > 0);
+      if (layerIndex < 0) return { error: 'No layer has LABEL_FIELDS.' };
+      const built = await app.request('labelBuild', { layerIndex, fields: s.cfg.layers[layerIndex].labelFields });
+      const r = (await app.request('labelTest', { layerIndex, n })).result;
+      return { features: built.features, withText: built.withText, readMs: Math.round(built.ms), ...r };
+    },
     /** Route tool: random routes through the same code the Route tool uses (counts only). */
     async routeTest(n = 200) {
       return (await app.routeRequest('routeTest', { n })).lines;

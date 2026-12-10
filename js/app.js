@@ -28,7 +28,6 @@ const ZOOM_PROMPT_1 = 'Window: left-click one corner of the window.  Esc or anot
 const ZOOM_PROMPT_2 = 'Window: right-click the opposite corner.  Esc or another button ends Window.';
 const DRAG_PROMPT = 'Drag: hold the left mouse button down and move the mouse to move the map.  Esc or another button ends Drag.';
 const ID_PROMPT = 'Click near a symbol (Esc or another button ends ID)';
-const WHATS_HERE_PROMPT = "What's Here: left-click the map to see the street address there.  Right-click or ESC to finish.";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('map');
@@ -42,7 +41,7 @@ const ui = {
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), start: $('startPanel'),
   route: $('btnRoute'), routeBox: $('routeBox'),
-  area: $('btnArea'), latLon: $('btnLatLon'), google: $('btnGoogle'), whatsHere: $('btnWhatsHere'),
+  area: $('btnArea'), latLon: $('btnLatLon'), google: $('btnGoogle'),
   status: $('statusText'), progress: $('progress'), coords: $('coordText'),
 };
 
@@ -103,7 +102,6 @@ let lastLatText = '', lastLonText = '';
 const MEASURE_LINE_COLOR = 'rgb(0,100,0)';         // Dark green: the clicked segments.
 const MEASURE_BAND_COLOR = 'rgb(144,238,144)';     // Pale green: last point to the mouse.
 let dragMode = false;
-let whatsHereMode = false, whatsHereBusy = false;   // What's Here: the street address at each click.
 // Route tool: the road network is loaded by its own worker (routeworker.js) after the layers.
 let routeMode = false, routeReady = false, routeBusy = false;
 let routeStart = null;                // Snapped start point {lat, lon} while waiting for the end point.
@@ -112,6 +110,7 @@ let routeExtending = false;           // The next click adds a leg to routeLegs.
 let routeLoadId = 0;                  // Stops an older folder's network from being used.
 let lookups = [];                                         // Find boxes: [{layerIndex, label, fields, search, built, box}].
 let found = null;                                         // Features found with the lookup box (highlighted).
+let labelsVersion = 0;                                    // Raised when a layer's label texts arrive.
 let loadStatus = '';                                      // Status bar text after loading.
 let zoomWindowMode = false, zoomCornerSet = false, zoomCorner = null, zoomMouse = { x: 0, y: 0 };
 let bookmarkKey = '';                 // localStorage key of the open data folder's bookmarks (see Bookmarks).
@@ -254,6 +253,7 @@ async function loadLayers(c) {
   setupLookup();
   showFullExtent();
   restoreLastView();
+  loadLabels();
   startRouting(c);
 }
 
@@ -356,7 +356,7 @@ function setZoom(z) {
   const loaded = !!data;
   ui.zoomIn.disabled = !(loaded && zoomFactor < MAX_ZOOM);
   ui.zoomOut.disabled = !(loaded && zoomFactor > MIN_ZOOM);
-  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.whatsHere, ui.bookmarks, ui.google, ...ui.pans]) b.disabled = !loaded;
+  for (const b of [ui.full, ui.zoomWindow, ui.drag, ui.id, ui.tools, ui.measure, ui.area, ui.latLon, ui.bookmarks, ui.google, ...ui.pans]) b.disabled = !loaded;
   for (const b of ui.findItems.querySelectorAll('button')) b.disabled = !loaded;
   ui.route.disabled = !(loaded && routeReady);
   recordView();
@@ -388,13 +388,13 @@ function currentView(margin, shift) {
     kx, ky: mapScale,
     ox: offsetX - box.minX * kx + margin + shift.x,
     oy: offsetY + box.maxY * mapScale + margin + shift.y,
-    width: W + 2 * margin, height: H + 2 * margin, dpr, vis: layerVisible.map((v) => (v ? 1 : 0)).join(''),
+    width: W + 2 * margin, height: H + 2 * margin, dpr, vis: layerVisible.map((v) => (v ? 1 : 0)).join(''), labels: labelsVersion,
   };
 }
 
 function sameView(a, b) {
   return a && b && a.ox === b.ox && a.oy === b.oy && a.kx === b.kx && a.ky === b.ky &&
-    a.width === b.width && a.height === b.height && a.dpr === b.dpr && a.vis === b.vis;
+    a.width === b.width && a.height === b.height && a.dpr === b.dpr && a.vis === b.vis && a.labels === b.labels;
 }
 
 function targetView() {
@@ -420,7 +420,26 @@ function dotPixels(k) {
 }
 
 function symbolsForWorker() {
-  return cfg.layers.map((lc, k) => ({ sizePx: dotPixels(k), color: lc.color, fill: lc.fill, fillOpacity: lc.fillOpacity, hidden: !isLayerVisible(k) }));
+  return cfg.layers.map((lc, k) => ({ sizePx: dotPixels(k), color: lc.color, fill: lc.fill, fillOpacity: lc.fillOpacity, hidden: !isLayerVisible(k),
+    label: lc.labelFields.length ? { scale: lc.labelScale, dpi: 96 * dpr } : null }));
+}
+
+/** Labels (LAYERn_LABEL_FIELDS): the worker reads each layer's texts once; the map is then redrawn. */
+async function loadLabels() {
+  const loadedData = data;
+  for (let k = 0; k < cfg.layers.length; k++) {
+    const lc = cfg.layers[k];
+    if (!lc.labelFields.length || !data.layers[k].isLine) continue;
+    try {
+      await request('labelBuild', { layerIndex: k, fields: lc.labelFields });
+    } catch (err) {
+      if (data === loadedData) showMessage('Labels', err.message);
+      continue;
+    }
+    if (data !== loadedData) return;               // Another folder was opened meanwhile.
+    labelsVersion++;
+    invalidate();
+  }
 }
 
 // ======================================================================================
@@ -672,7 +691,6 @@ function setupLookup() {
     btn.onclick = () => { closeToolsMenu(); askLookup(lk); };
     ui.findItems.append(btn);
   }
-  ui.whatsHere.hidden = !lookups.some((lk) => lk.address);    // What's Here uses Find Address's index.
 }
 
 /** Find Street, Find Intersection ...: ask for the name, then find it. */
@@ -1152,13 +1170,12 @@ function drawLegend(R) {
 // ======================================================================================
 // Modes: ID, Distance, Window and Drag exclude each other.
 function setCursor() {
-  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || whatsHereMode);
+  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode);
   canvas.classList.toggle('grab', dragMode);
 }
 
 /** Drag: the left button held down on the map moves the map (same scale). */
 function setDragMode(on) {
-  if (on && whatsHereMode) setWhatsHereMode(false);
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
@@ -1175,7 +1192,6 @@ function showPrompt(text) {
 }
 
 function setIdMode(on) {
-  if (on && whatsHereMode) setWhatsHereMode(false);
   if (on && dragMode) setDragMode(false);
   if (on && measureMode) setMeasureMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
@@ -1187,7 +1203,6 @@ function setIdMode(on) {
 }
 
 function setMeasureMode(on) {
-  if (on && whatsHereMode) setWhatsHereMode(false);
   if (on && dragMode) setDragMode(false);
   if (on && idMode) setIdMode(false);
   if (on && zoomWindowMode) setZoomWindowMode(false);
@@ -1206,7 +1221,6 @@ function setMeasureMode(on) {
 }
 
 function setZoomWindowMode(on) {
-  if (on && whatsHereMode) setWhatsHereMode(false);
   if (on && dragMode) setDragMode(false);
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
@@ -1217,66 +1231,6 @@ function setZoomWindowMode(on) {
   setCursor();
   showPrompt(on ? ZOOM_PROMPT_1 : '');
   invalidate();
-}
-
-// ---- What's Here: the reverse of Find Address ----
-// Each left-click finds the nearest road segment with house numbers and the number at that place
-// (the worker's addressHere).  The segment is highlighted with a red dot at the number's place, as
-// Find Address shows it, and a line is added to the text box.  The map can still be dragged.
-function setWhatsHereMode(on) {
-  if (on) {
-    if (dragMode) setDragMode(false);
-    if (idMode) setIdMode(false);
-    if (measureMode) setMeasureMode(false);
-    if (zoomWindowMode) setZoomWindowMode(false);
-    if (routeMode) setRouteMode(false);
-  }
-  const wasOn = whatsHereMode;
-  whatsHereMode = on;
-  ui.whatsHere.setAttribute('aria-pressed', String(on));
-  if (on || wasOn) {
-    ui.measureBox.value = '';
-    ui.measureBox.hidden = true;
-    if (found) clearFound();
-    showPrompt(on ? WHATS_HERE_PROMPT : '');
-  }
-  setCursor();
-}
-
-async function whatsHereClick(p) {
-  const lk = lookups.find((x) => x.address);
-  if (!lk || whatsHereBusy || mapScale <= 0) return;
-  const pt = screenToLatLon(p);
-  let r;
-  whatsHereBusy = true;
-  try {
-    await ensureLookup(lk);
-    r = await request('addressHere', { layerIndex: lk.layerIndex, lon: pt.lon, lat: pt.lat });
-  } catch (err) {
-    showMessage("What's Here", err.message);
-    return;
-  } finally {
-    whatsHereBusy = false;
-  }
-  if (!whatsHereMode) return;                        // Ended while the index was built.
-  let line;
-  if (!r.found) {
-    line = 'No road with house numbers was found.';
-  } else {
-    found = { layerIndex: r.layerIndex, isLine: true, features: r.features, dot: { lon: r.lon, lat: r.lat } };
-    line = whatsHereText(r);
-  }
-  ui.measureBox.value += (ui.measureBox.value ? '\n' : '') + line;
-  ui.measureBox.hidden = false;
-  ui.measureBox.style.top = (ui.prompt.offsetTop + ui.prompt.offsetHeight + 8) + 'px';
-  ui.measureBox.scrollTop = ui.measureBox.scrollHeight;
-  invalidate();
-}
-
-/** "About 25 MAIN ST, BIDDEFORD   (40 ft from the road; this side is numbered 1 to 49)". */
-function whatsHereText(r) {
-  return `About ${r.text}   (${Math.round(r.feet).toLocaleString()} ft from the road; ` +
-    `${r.otherSide ? 'only the other side has numbers:' : 'this side is numbered'} ${r.from} to ${r.to})`;
 }
 
 /** "1,234 ft (0.23 mi.)": whole feet, then miles to two decimals. */
@@ -1459,7 +1413,6 @@ async function startRouting(c) {
 }
 
 function setRouteMode(on) {
-  if (on && whatsHereMode) setWhatsHereMode(false);
   if (on && dragMode) setDragMode(false);
   if (on && idMode) setIdMode(false);
   if (on && measureMode) setMeasureMode(false);
@@ -1816,10 +1769,7 @@ canvas.addEventListener('pointerup', (e) => {
     endDrag();
     if (measureMode && !lastDragMoved) addMeasurePoint(p);
     else if (routeMode && !lastDragMoved) routeClick(p);
-    else if (whatsHereMode && !lastDragMoved) whatsHereClick(p);
     else if (idMode && !idBusy && data) identify(p);
-  } else if (e.button === 2 && whatsHereMode) {
-    setWhatsHereMode(false);            // Right-click ends What's Here.
   } else if (e.button === 2 && measureMode) {
     setMeasureMode(false);              // Right-click ends measuring.
   } else if (e.button === 2 && routeMode) {
@@ -1870,7 +1820,6 @@ document.addEventListener('keydown', (e) => {
   if (!ui.toolsMenu.hidden) closeToolsMenu();
   else if (!ui.bmMenu.hidden) closeBookmarkMenu();
   else if (idMode) setIdMode(false);
-  else if (whatsHereMode) setWhatsHereMode(false);
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
   else if (dragMode) setDragMode(false);
@@ -1897,7 +1846,6 @@ ui.id.onclick = () => { closeToolsMenu(); if (data && !idBusy) setIdMode(!idMode
 ui.measure.onclick = () => toggleMeasure(false);
 ui.area.onclick = () => toggleMeasure(true);
 ui.latLon.onclick = askLatLon;
-ui.whatsHere.onclick = () => { closeToolsMenu(); if (data) setWhatsHereMode(!whatsHereMode); };
 ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMode(!routeMode); };
 // ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
 // other toolbar button.
@@ -1905,7 +1853,6 @@ $('toolbar').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b === ui.tools) return;    // Opening the Tools list keeps the tool that is on (ID is in it).
   if (b !== ui.id && idMode) setIdMode(false);
-  if (b !== ui.whatsHere && whatsHereMode && b.closest('#toolsMenu')) setWhatsHereMode(false);   // Another Tools choice.
   if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
   if (b !== ui.drag && dragMode) setDragMode(false);
   // Route ends with ID, Distance, Window or Drag (zooming and panning keep it on).
