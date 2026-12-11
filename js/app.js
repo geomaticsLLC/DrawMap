@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=71';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=71';
-import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=71';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=71';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=72';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=72';
+import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=72';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=72';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -48,7 +48,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=71', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=72', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -103,6 +103,8 @@ const AREA_FILL_COLOR = 'rgba(144,238,144,0.32)';  // Pale green, see-through.
 let goTo = null;                      // Lat, Lon: {lat, lon} of the pale yellow dot, or null.
 let lastLatText = '', lastLonText = '';
 let copyMode = false;                 // Copy Lat Lon: the next click on the map copies its latitude and longitude.
+let streetViewMode = false;           // Launch Street View: a click on a street opens Google Street View there.
+let streetViewBusy = false;
 const COPY_PROMPT = 'Copy Lat Lon: click a spot on the map to copy its latitude and longitude.  Esc or another tool ends Copy Lat Lon.';
 const MEASURE_LINE_COLOR = 'rgb(0,100,0)';         // Dark green: the clicked segments.
 const MEASURE_BAND_COLOR = 'rgb(144,238,144)';     // Pale green: last point to the mouse.
@@ -269,6 +271,7 @@ function resetMap() {
   setRouteMode(false);
   clearRoute();
   if (driveMode) setDriveMode(false);
+  if (streetViewMode) setStreetViewMode(false);
   clearDriveArea();
   goTo = null;                         // Lat, Lon dot.
   routeReady = false;
@@ -1193,7 +1196,7 @@ function drawLegend(R) {
 // ======================================================================================
 // Modes: ID, Distance, Window and Drag exclude each other.
 function setCursor() {
-  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || copyMode || markupMode || driveMode);
+  canvas.classList.toggle('cross', idMode || measureMode || zoomWindowMode || routeMode || copyMode || markupMode || driveMode || streetViewMode);
   canvas.classList.toggle('grab', dragMode);
 }
 
@@ -1407,7 +1410,7 @@ function copyLatLonAt(p) {
   invalidate();
   const done = () => {
     setStatus(`Copied:  ${text}  (paste it into Go to Lat Lon or Google Maps; Esc removes the dot)`);
-    showTimedNote('Lat, Lon was copied to the clipboard.', 2000);
+    showTimedNote('Lat, Lon was copied to the clipboard.', 2000, 'Copy Lat Lon', () => { if (copyMode) setCopyMode(false); });
   };
   const failed = () => showMessage('Copy Lat Lon', `This browser did not allow copying.  The point is ${text}`);
   const oldWay = () => (copyTextOldWay(text) ? done() : failed());   // For browsers that refuse the clipboard API.
@@ -1415,14 +1418,19 @@ function copyLatLonAt(p) {
   else oldWay();
 }
 
-/** A modal note in the middle of the window that closes itself after ms milliseconds; its Cancel button (or Esc) ends Copy Lat Lon. */
+/**
+ * A modal note titled title in the middle of the window that closes itself after ms milliseconds;
+ * its Cancel button (or Esc) runs onCancel (it ends the tool named title).
+ */
 let noteTimer = 0;
-function showTimedNote(text, ms) {
+function showTimedNote(text, ms, title, onCancel) {
   const dlg = $('noteDlg');
+  $('noteTitle').textContent = title;
   $('noteText').textContent = text;
+  $('noteCancel').title = `End ${title}`;
   clearTimeout(noteTimer);
   dlg.oncancel = () => { dlg.returnValue = 'cancel'; };              // Esc.
-  dlg.onclose = () => { if (dlg.returnValue === 'cancel' && copyMode) setCopyMode(false); };
+  dlg.onclose = () => { if (dlg.returnValue === 'cancel') onCancel(); };
   if (!dlg.open) { dlg.returnValue = ''; dlg.showModal(); }
   noteTimer = setTimeout(() => { if (dlg.open) dlg.close('timeout'); }, ms);
 }
@@ -1525,7 +1533,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=71', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=72', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2137,6 +2145,7 @@ canvas.addEventListener('pointerup', (e) => {
     else if (copyMode && !lastDragMoved && data) copyLatLonAt(p);
     else if (markupMode && !lastDragMoved && data) markupClick(p);
     else if (driveMode && !lastDragMoved && data) driveClick(p);
+    else if (streetViewMode && !lastDragMoved && data) streetViewClick(p);
     else if (idMode && !idBusy && data) identify(p);
   } else if (e.button === 2 && markupMode) {
     markupFinishLine();                 // Right-click finishes a markup line.
@@ -2193,6 +2202,7 @@ document.addEventListener('keydown', (e) => {
   else if (toolWin) closeToolWin();                   // Find, Go to Lat Lon, Bookmarks, Markups.
   else if (idMode) setIdMode(false);
   else if (copyMode) setCopyMode(false);
+  else if (streetViewMode) setStreetViewMode(false);
   else if (driveMode) escapeDrive();
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
@@ -2225,12 +2235,12 @@ ui.copyLatLon.onclick = () => { closeToolsMenu(); if (data) setCopyMode(!copyMod
 ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMode(!routeMode); };
 ui.driveTime.onclick = () => { closeToolsMenu(); if (data && routeReady) setDriveMode(!driveMode); };
 // Choosing a tool (Window, Drag, or a tool in the Tools list) ends the other tools; its own click
-// (handled first) turned it on or off.  Zoom, pan, <Prev Next>, Google and Street View do not.
+// (handled first) turned it on or off.  Zoom, pan, <Prev Next> and Launch Google Map do not.
 $('toolbar').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   const isTool = b === ui.zoomWindow || b === ui.drag ||
-    (b.closest('#toolsMenu') && b !== ui.google && b !== ui.streetView);
+    (b.closest('#toolsMenu') && b !== ui.google);
   if (isTool) endOtherTools(b);
 });
 
@@ -2789,6 +2799,7 @@ function endOtherTools(keep) {
   if (copyMode && keep !== ui.copyLatLon) setCopyMode(false);
   if (driveMode && keep !== ui.driveTime) setDriveMode(false);
   if (markupMode && keep !== ui.markups) setMarkupMode(false);
+  if (streetViewMode && keep !== ui.streetView) setStreetViewMode(false);
   if (toolWin && toolWin.button !== keep) closeToolWin();
 }
 
@@ -2831,17 +2842,59 @@ ui.google.onclick = () => {
   window.open(googleMapUrl().url, '_blank', 'noopener');
 };
 /**
- * Street View: Google Street View at the center of this view.  Google shows the street photo
- * nearest that point (Google's Maps URLs, map_action=pano); where there is none close by, Google
- * says so or shows its map.
+ * Launch Street View: a click tool.  Left-click a street: Google Street View opens in a new tab at
+ * the point on the street nearest the click (Google's Maps URLs, map_action=pano).  A "street" is a
+ * line of a street layer (a line layer that Find Street or Find Address searches; if there is none,
+ * any line layer) drawn within STREET_VIEW_PX screen pixels of the click.  Where there is none, a
+ * warning shows in the middle of the window for two seconds and nothing opens.  The tool stays on;
+ * Esc, choosing it again, another tool, or Cancel in the warning ends it.
  */
-function streetViewUrl() {
-  return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${centerLat.toFixed(6)},${centerLon.toFixed(6)}`;
+const STREET_VIEW_PX = 10;
+const STREET_VIEW_PROMPT = 'Launch Street View: left-click a street to open Google Street View there.  Esc or another tool ends Launch Street View.';
+function streetViewUrl(lat, lon) {
+  return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat.toFixed(6)},${lon.toFixed(6)}`;
+}
+function setStreetViewMode(on) {
+  streetViewMode = on;
+  ui.streetView.setAttribute('aria-pressed', String(on));
+  showPrompt(on ? STREET_VIEW_PROMPT : '');
+  setCursor();
+}
+/** The layers searched for a street: line layers with Find Street or Find Address, else every line layer. */
+function streetLayers() {
+  const lines = cfg.layers.map((lc, k) => k).filter((k) => data.layers[k] && data.layers[k].isLine);
+  const withFind = lines.filter((k) => cfg.layers[k].lookupSuffix || cfg.layers[k].address);
+  return withFind.length ? withFind : lines;
+}
+async function streetViewClick(p) {
+  if (streetViewBusy || mapScale <= 0) return;
+  computeTransform(W, H);
+  const v = currentView(0, { x: 0, y: 0 });
+  const streets = new Set(streetLayers());
+  const halves = cfg.layers.map((_, k) => dotPixels(k) / 2);
+  const hidden = cfg.layers.map((_, k) => !streets.has(k) || !isLayerVisible(k));
+  streetViewBusy = true;
+  let sel;
+  try {
+    sel = (await request('nearest', { view: v, x: p.x, y: p.y, halves, preferPx: 0, hidden })).result;
+  } catch (err) {
+    showMessage('Launch Street View', err.message);
+    return;
+  } finally {
+    streetViewBusy = false;
+  }
+  if (!sel || sel.featureIndex === undefined || sel.distance > STREET_VIEW_PX * dpr) {
+    showTimedNote('There is no street under the cursor.  Click on a street to open Street View.', 2000,
+      'Launch Street View', () => { if (streetViewMode) setStreetViewMode(false); });
+    return;
+  }
+  const ll = screenToLatLon({ x: sel.spotX, y: sel.spotY });
+  window.open(streetViewUrl(ll.lat, ll.lon), '_blank', 'noopener');
+  setStatus(`Street View opened at  ${latLonText(ll.lat, ll.lon)}`);
 }
 ui.streetView.onclick = () => {
-  if (!data) return;
   closeToolsMenu();
-  window.open(streetViewUrl(), '_blank', 'noopener');
+  if (data) setStreetViewMode(!streetViewMode);
 };
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#toolsWrap')) return;
@@ -2893,7 +2946,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=71');
+    const m = await import('./testhooks.js?v=72');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
