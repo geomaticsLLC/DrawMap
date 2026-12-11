@@ -69,15 +69,6 @@ body {
 #latLonDlg input { font: inherit; width: 180px; box-sizing: border-box; padding: 3px 5px; }
 #latLonHelp { margin: 0; max-width: 340px; white-space: pre-line; }
 #latLonNote { margin: 0; max-width: 340px; color: #b22222; min-height: 1.2em; }
-#bmMenu .bmRow { display: flex; align-items: center; }
-#toolbar #bmMenu button { text-align: left; border-radius: 0; }
-#toolbar #bmMenu .bmName { flex: 1; padding: 4px 10px; }
-#toolbar #bmMenu .bmNew { width: 100%; padding: 4px 10px; font-weight: bold; }
-#toolbar #bmMenu .bmDel { padding: 4px 8px; color: #888; }
-#toolbar #bmMenu .bmDel:hover { color: #c00; }
-#toolbar #bmMenu .bmDel.confirm { color: #c00; font-weight: bold; }
-#bmMenu .bmEmpty { padding: 4px 10px; color: #888; }
-#bmMenu hr { border: 0; border-top: 1px solid #ddd; margin: 3px 0; }
 #bmName { font: inherit; width: min(300px, 70vw); box-sizing: border-box; padding: 3px 5px; }
 
 /* Map */
@@ -210,6 +201,8 @@ dialog h2 { font-size: 14px; font-weight: 600; margin: 0; }
 dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
 dialog .buttons button { font: inherit; min-width: 75px; padding: 3px 10px; }
 dialog .buttons button.left { margin-right: auto; }
+/* Find and Go to Lat Lon: windows that stay open beside the map (top right), not in front of it. */
+dialog.toolWin[open] { position: fixed; top: 48px; right: 12px; left: auto; bottom: auto; margin: 0; z-index: 45; max-width: calc(100vw - 24px); }
 #suffixList { font-family: Consolas, 'Courier New', monospace; font-size: 13px; width: min(340px, 70vw); }
 #recordDlg { width: min(560px, 95vw); }
 #recordInfo { white-space: pre-line; }
@@ -235,17 +228,17 @@ dialog .buttons button.left { margin-right: auto; }
 #toolbar button.spacer { visibility: hidden; width: 8px; min-width: 8px; padding: 0; }
 
 /* Manage Markups: a small panel at the upper right of the map. */
-#mkPanel { position: fixed; left: 0; top: 0; width: 300px; max-width: calc(100% - 16px); background: #fff; border: 1px solid #888; box-shadow: 0 4px 16px rgba(0,0,0,0.25); display: flex; flex-direction: column; z-index: 50; }
-#mkPanel[hidden] { display: none; }
-#mkPanel .mkHead { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 10px; background: #f0f0f0; border-bottom: 1px solid #ccc; font-weight: 600; cursor: move; touch-action: none; user-select: none; }
-#mkPanel .mkHead button { border: 0; background: none; font: inherit; cursor: pointer; padding: 2px 6px; }
-#mkList { max-height: 220px; min-height: 60px; overflow-y: auto; }
-#mkList .mkRow { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; padding: 4px 10px; cursor: pointer; }
-#mkList .mkRow:hover { background: #eef3ff; }
-#mkList .mkRow.selected { background: #dbe6ff; }
-#mkList .mkEmpty { padding: 6px 10px; color: #888; }
-#mkPanel .mkButtons { display: flex; gap: 8px; padding: 6px 8px; border-top: 1px solid #ccc; }
-#mkPanel .mkButtons button { font: inherit; min-width: 75px; padding: 3px 10px; }
+.toolPanel { position: fixed; left: 0; top: 0; width: 300px; max-width: calc(100% - 16px); background: #fff; border: 1px solid #888; box-shadow: 0 4px 16px rgba(0,0,0,0.25); display: flex; flex-direction: column; z-index: 50; }
+.toolPanel[hidden] { display: none; }
+.toolPanel .mkHead { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 10px; background: #f0f0f0; border-bottom: 1px solid #ccc; font-weight: 600; cursor: move; touch-action: none; user-select: none; }
+.toolPanel .mkHead button { border: 0; background: none; font: inherit; cursor: pointer; padding: 2px 6px; }
+.panelList { max-height: 220px; min-height: 60px; overflow-y: auto; }
+.panelList .mkRow { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; padding: 4px 10px; cursor: pointer; }
+.panelList .mkRow:hover { background: #eef3ff; }
+.panelList .mkRow.selected { background: #dbe6ff; }
+.panelList .mkEmpty { padding: 6px 10px; color: #888; }
+.toolPanel .mkButtons { display: flex; gap: 8px; padding: 6px 8px; border-top: 1px solid #ccc; }
+.toolPanel .mkButtons button { font: inherit; min-width: 64px; padding: 3px 10px; }
 #mkDlg label { display: block; }
 #mkNote { color: #b00; min-height: 1em; }
 

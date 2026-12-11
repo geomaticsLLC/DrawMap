@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=70';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=70';
-import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=70';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=70';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=71';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=71';
+import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=71';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=71';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -22,12 +22,14 @@ const OVERSCAN = 0.5;
 const SCALEBAR_MAX_MM = 40;
 const NORTH_ARROW_MM = 14;
 const FEET_PER_MILE = 5280;
-const MEASURE_PROMPT = 'Left-click successive points to measure distance.  Right-click or ESC to finish.';
-const AREA_PROMPT = 'Left-click the corners of the area.  Right-click or ESC to finish.';
-const ZOOM_PROMPT_1 = 'Window: left-click one corner of the window.  Esc or another button ends Window.';
-const ZOOM_PROMPT_2 = 'Window: right-click the opposite corner.  Esc or another button ends Window.';
-const DRAG_PROMPT = 'Drag: hold the left mouse button down and move the mouse to move the map.  Esc or another button ends Drag.';
-const ID_PROMPT = 'Click near a symbol (Esc or another button ends ID)';
+const MEASURE_PROMPT = 'Left-click successive points to measure distance.  Right-click finishes; Esc or another tool ends Measure Distance.';
+const MEASURE_DONE_PROMPT = 'Measure Distance: left-click to start a new measurement.  Esc or another tool ends Measure Distance.';
+const AREA_PROMPT = 'Left-click the corners of the area.  Right-click finishes; Esc or another tool ends Measure Area.';
+const AREA_DONE_PROMPT = 'Measure Area: left-click to start a new area.  Esc or another tool ends Measure Area.';
+const ZOOM_PROMPT_1 = 'Window: left-click one corner of the window.  Esc or another tool ends Window.';
+const ZOOM_PROMPT_2 = 'Window: right-click the opposite corner.  Esc or another tool ends Window.';
+const DRAG_PROMPT = 'Drag: hold the left mouse button down and move the mouse to move the map.  Esc or another tool ends Drag.';
+const ID_PROMPT = 'Click near a symbol (Esc or another tool ends ID)';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('map');
@@ -36,7 +38,7 @@ const ui = {
   full: $('btnFull'), zoomIn: $('btnZoomIn'), zoomOut: $('btnZoomOut'), zoomWindow: $('btnZoomWindow'), drag: $('btnDrag'),
   prev: $('btnPrev'), next: $('btnNext'),
   id: $('btnId'), measure: $('btnMeasure'), open: $('btnOpen'), zoomLabel: $('zoomLabel'),
-  bookmarks: $('btnBookmarks'), bmMenu: $('bmMenu'), markups: $('btnMarkups'),
+  bookmarks: $('btnBookmarks'), markups: $('btnMarkups'),
   tools: $('btnTools'), toolsMenu: $('toolsMenu'), findItems: $('findItems'),
   pans: [...document.querySelectorAll('[data-pan]')],
   prompt: $('prompt'), measureBox: $('measureBox'), measureLive: $('measureLive'), start: $('startPanel'),
@@ -46,7 +48,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=70', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=71', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -94,13 +96,14 @@ let renderBusy = false, renderingView = null, failedView = null;
 
 let idMode = false, idBusy = false;
 let measureMode = false, measurePoints = [], measureTotalFeet = 0;
+let measureFinished = false;           // Right-clicked: the next left-click starts a new measurement.
 let measureMouse = null;              // Distance: mouse position for the rubber-band line, or null.
 let measureArea = false;              // True: measureMode is the Area tool (it shares Distance's mode).
 const AREA_FILL_COLOR = 'rgba(144,238,144,0.32)';  // Pale green, see-through.
 let goTo = null;                      // Lat, Lon: {lat, lon} of the pale yellow dot, or null.
 let lastLatText = '', lastLonText = '';
 let copyMode = false;                 // Copy Lat Lon: the next click on the map copies its latitude and longitude.
-const COPY_PROMPT = 'Copy Lat Lon: click a spot on the map to copy its latitude and longitude.  Esc to cancel.';
+const COPY_PROMPT = 'Copy Lat Lon: click a spot on the map to copy its latitude and longitude.  Esc or another tool ends Copy Lat Lon.';
 const MEASURE_LINE_COLOR = 'rgb(0,100,0)';         // Dark green: the clicked segments.
 const MEASURE_BAND_COLOR = 'rgb(144,238,144)';     // Pale green: last point to the mouse.
 let dragMode = false;
@@ -273,7 +276,7 @@ function resetMap() {
   ui.route.hidden = true;
   ui.driveTime.hidden = true;
   closeToolsMenu();
-  closeBookmarkMenu();
+  closeToolWin();
   setIdMode(false);
   setMeasureMode(false);
   setZoomWindowMode(false);
@@ -691,22 +694,27 @@ function setupLookup() {
   lookups.sort((a, b) => a.order - b.order || a.layerIndex - b.layerIndex || (a.address ? 1 : 0) - (b.address ? 1 : 0));
   for (const lk of lookups) {
     const btn = Object.assign(document.createElement('button'), {
-      className: 'menuItem', type: 'button', textContent: findItemText(lk.label) + '…', disabled: !data,
+      className: 'menuItem toggle', type: 'button', textContent: findItemText(lk.label) + '…', disabled: !data,
       title: lk.address
         ? 'A house number and street, for example 25 MAIN ST, and the town after a comma if you like.'
         : lk.search.length > 1
           ? `Searches ${lk.search.join(' and ')}: one name, or two separated by & for where they meet.`
           : `Searches ${lk.search[0]}: a name or part of one.`,
     });
-    btn.setAttribute('role', 'menuitem');
-    btn.onclick = () => { closeToolsMenu(); askLookup(lk); };
+    btn.setAttribute('role', 'menuitemcheckbox');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.onclick = () => { closeToolsMenu(); askLookup(lk, btn); };
     ui.findItems.append(btn);
   }
 }
 
-/** Find Street, Find Intersection ...: ask for the name, then find it. */
-function askLookup(lk) {
+/**
+ * Find Street, Find Intersection ...: a window beside the map that asks for the name; each Find
+ * finds it and the window stays open for the next one (Cancel, Esc or another tool closes it).
+ */
+function askLookup(lk, btn) {
   if (!data) return;
+  if (toolWin && toolWin.button === btn) { closeToolWin(); return; }   // Choosing it again ends it.
   const dlg = $('findDlg'), input = $('findText');
   $('findTitle').textContent = findItemText(lk.label);
   $('findHelp').textContent = lk.address
@@ -719,19 +727,23 @@ function askLookup(lk) {
         ? "Type the street name and suffix, or part of the name. For example: Main St\n" +
           "If you don't know the suffix, click the List of Suffixes button to display the complete list then select one."
         : `Type a name, or part of one.\nSearches ${lk.search[0]}.`;
+  $('findHelp').textContent += '\nThis window stays open for the next Find; Cancel or Esc closes it.';
   input.value = lk.lastText;
-  input.onkeydown = (e) => e.stopPropagation();       // Typing here is not a map shortcut.
-  $('findCancel').onclick = () => dlg.close('cancel');  // Not a submit button, so Enter finds.
+  input.onkeydown = toolInputKeys;                    // Typing here is not a map shortcut; Esc closes the window.
+  $('findCancel').onclick = closeToolWin;             // Not a submit button, so Enter finds.
   setupSuffixList(lk, input);
-  dlg.onclose = () => {
+  // Find (or Enter) finds without closing the window.
+  $('findOk').onclick = (e) => {
+    e.preventDefault();
     let text = input.value.trim();
-    if (dlg.returnValue !== 'ok' || !text) return;
+    if (!text) return;
     lk.lastText = text;
     if (usesSuffixes(lk)) text = fullToSuffix(text, cfg.suffixes);   // MAIN STREET is searched as MAIN ST.
-    runLookup(lk, text);
+    input.select();
+    runLookup(lk, text).finally(() => { if (toolWin && toolWin.el === dlg) { input.focus(); input.select(); } });
   };
-  dlg.returnValue = '';
-  dlg.showModal();
+  showToolDialog(dlg, btn);
+  input.focus();
   input.select();
 }
 
@@ -1230,14 +1242,29 @@ function setMeasureMode(on) {
   measureMode = on;
   ui.measure.setAttribute('aria-pressed', String(on && !measureArea));
   ui.area.setAttribute('aria-pressed', String(on && measureArea));
+  clearMeasurement();
+  showPrompt(on ? (measureArea ? AREA_PROMPT : MEASURE_PROMPT) : '');
+  setCursor();
+  invalidate();
+}
+
+function clearMeasurement() {
   measurePoints = [];
   measureTotalFeet = 0;
+  measureFinished = false;
   measureMouse = null;
   ui.measureBox.value = '';
   ui.measureBox.hidden = true;
   ui.measureLive.hidden = true;
-  showPrompt(on ? (measureArea ? AREA_PROMPT : MEASURE_PROMPT) : '');
-  setCursor();
+}
+
+/** Right-click in Distance or Area: the measurement stays on the map with its text; the next left-click starts a new one. */
+function finishMeasurement() {
+  if (measurePoints.length === 0 || measureFinished) return;
+  measureFinished = true;
+  measureMouse = null;
+  ui.measureLive.hidden = true;
+  showPrompt(measureArea ? AREA_DONE_PROMPT : MEASURE_DONE_PROMPT);
   invalidate();
 }
 
@@ -1295,7 +1322,7 @@ function polygonPerimeterFeet(pts) {
  * is no clicked point, the mouse is off the map, or the map is being dragged.
  */
 function updateMeasureLive() {
-  if (!measureMode || measurePoints.length < (measureArea ? 2 : 1) || !measureMouse || dragging || mapScale <= 0) {
+  if (!measureMode || measureFinished || measurePoints.length < (measureArea ? 2 : 1) || !measureMouse || dragging || mapScale <= 0) {
     ui.measureLive.hidden = true;
     return;
   }
@@ -1322,32 +1349,34 @@ function toggleMeasure(area) {
   setMeasureMode(true);
 }
 
-// ---- Lat, Lon: go to a latitude and longitude ----
+// ---- Lat, Lon: go to a latitude and longitude (a window that stays open for the next Go to) ----
 function askLatLon() {
   closeToolsMenu();
   if (!data) return;
+  if (toolWin && toolWin.button === ui.latLon) { closeToolWin(); return; }   // Choosing it again ends it.
   const dlg = $('latLonDlg'), latBox = $('latText'), lonBox = $('lonText'), note = $('latLonNote');
   $('latLonHelp').textContent = `Decimal degrees, for example 44.3106 and -69.7795.  Latitude up to ${MAX_LAT}; ` +
     `longitude ${MIN_WEST} to ${MAX_WEST} west (the minus sign may be left out).  The point may be outside the map.\n` +
-    'Or paste a Google Maps address (copied from the address bar) into Latitude: the map moves to Google\'s center and takes its scale.';
+    'Or paste a Google Maps address (copied from the address bar) into Latitude: the map moves to Google\'s center and takes its scale.\n' +
+    'This window stays open for the next Go to; Cancel or Esc closes it.';
   latBox.value = lastLatText;
   lonBox.value = lastLonText;
   note.textContent = '';
-  for (const b of [latBox, lonBox]) b.onkeydown = (e) => e.stopPropagation();   // Typing here is not a map shortcut.
-  $('latLonCancel').onclick = () => dlg.close('cancel');
+  for (const b of [latBox, lonBox]) b.onkeydown = toolInputKeys;   // Typing here is not a map shortcut; Esc closes the window.
+  $('latLonCancel').onclick = closeToolWin;
   $('latLonGo').onclick = (e) => {
+    e.preventDefault();                                            // Go to (or Enter) keeps the window open.
     const r = parseLatLon(latBox.value, lonBox.value);
-    if (r.error) { e.preventDefault(); note.textContent = r.error; return; }
-    dlg.onclose = () => {
-      if (dlg.returnValue !== 'ok') return;
-      lastLatText = r.zoom !== undefined ? '' : latBox.value.trim();     // A pasted Google address is not kept.
-      lastLonText = r.zoom !== undefined ? '' : lonBox.value.trim();
-      goToLatLon(r.lat, r.lon, r.zoom);
-    };
+    if (r.error) { note.textContent = r.error; return; }
+    note.textContent = '';
+    lastLatText = r.zoom !== undefined ? '' : latBox.value.trim();     // A pasted Google address is not kept.
+    lastLonText = r.zoom !== undefined ? '' : lonBox.value.trim();
+    goToLatLon(r.lat, r.lon, r.zoom);
+    latBox.focus();
+    latBox.select();
   };
-  dlg.onclose = null;
-  dlg.returnValue = '';
-  dlg.showModal();
+  showToolDialog(dlg, ui.latLon);
+  latBox.focus();
   latBox.select();
 }
 
@@ -1371,10 +1400,9 @@ function latLonText(lat, lon) {
   return `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
 }
 
-/** The click of Copy Lat Lon: copy the point, mark it with the pale yellow dot and end the tool. */
+/** A click of Copy Lat Lon: copy the point and mark it with the pale yellow dot (the tool stays on for the next click). */
 function copyLatLonAt(p) {
   const ll = screenToLatLon(p), text = latLonText(ll.lat, ll.lon);
-  setCopyMode(false);
   goTo = { lat: ll.lat, lon: ll.lon };
   invalidate();
   const done = () => {
@@ -1387,14 +1415,16 @@ function copyLatLonAt(p) {
   else oldWay();
 }
 
-/** A modal note in the middle of the window that closes itself after ms milliseconds. */
+/** A modal note in the middle of the window that closes itself after ms milliseconds; its Cancel button (or Esc) ends Copy Lat Lon. */
 let noteTimer = 0;
 function showTimedNote(text, ms) {
   const dlg = $('noteDlg');
   $('noteText').textContent = text;
   clearTimeout(noteTimer);
-  if (!dlg.open) dlg.showModal();
-  noteTimer = setTimeout(() => { if (dlg.open) dlg.close(); }, ms);
+  dlg.oncancel = () => { dlg.returnValue = 'cancel'; };              // Esc.
+  dlg.onclose = () => { if (dlg.returnValue === 'cancel' && copyMode) setCopyMode(false); };
+  if (!dlg.open) { dlg.returnValue = ''; dlg.showModal(); }
+  noteTimer = setTimeout(() => { if (dlg.open) dlg.close('timeout'); }, ms);
 }
 
 /** Copy text through a hidden text box (document.execCommand); true if the browser copied it. */
@@ -1433,6 +1463,10 @@ function goToLatLon(lat, lon, googleZoom) {
 
 function addMeasurePoint(p) {
   if (mapScale <= 0) return;
+  if (measureFinished) {                // A new measurement after a right-click.
+    clearMeasurement();
+    showPrompt(measureArea ? AREA_PROMPT : MEASURE_PROMPT);
+  }
   const pt = screenToLatLon(p);
   measurePoints.push(pt);
   if (measureArea) {
@@ -1479,9 +1513,10 @@ function zoomWindowClick(button, p) {
 // ---- Route ----
 // Fastest route between two clicked points on the roads of ROADS_SHAPEFILE, read from the road
 // network file (.rgraph) that the Windows DrawMap builds.  The same search as the Windows DrawMap.
-const ROUTE_PROMPT_1 = 'Find Route: left-click the START point.  Right-click ends Find Route; Esc also removes the route.';
-const ROUTE_PROMPT_2 = 'Find Route: now left-click the END point.';
-const ROUTE_PROMPT_3 = 'Find Route: left-click the NEXT point to extend the route.  Esc ends Find Route and removes the route.';
+const ROUTE_PROMPT_1 = 'Find Route: left-click the START point.  Esc or another tool ends Find Route (Esc also removes the route).';
+const ROUTE_PROMPT_2 = 'Find Route: now left-click the END point.  Right-click cancels this start point.';
+const ROUTE_PROMPT_3 = 'Find Route: left-click the NEXT point to extend the route, or right-click to finish it.  Esc ends Find Route and removes the route.';
+const ROUTE_PROMPT_DONE = 'Find Route: left-click the START point of a new route.  Esc or another tool ends Find Route (Esc also removes the route).';
 const ROUTE_COLOR = 'rgba(0,90,255,0.82)';
 const MAX_SNAP_FEET = 3281;           // 1,000 m, as in routeworker.js.
 
@@ -1490,7 +1525,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=70', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=71', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -1568,6 +1603,18 @@ function clearRoute() {
   routeStart = null;
   ui.routeBox.textContent = '';
   ui.routeBox.hidden = true;
+  invalidate();
+}
+
+/**
+ * Right-click: finish the route (it stays on the map, with its box) or drop a start point that
+ * has no end yet.  The tool stays on; the next left-click starts a new route.
+ */
+function finishRoute() {
+  if (!routeExtending && !routeStart) return;
+  routeExtending = false;
+  routeStart = null;
+  showPrompt(ROUTE_PROMPT_DONE);
   invalidate();
 }
 
@@ -1772,9 +1819,10 @@ function drawRouteDot(p, color) {
 // is moved to the nearest drivable road and the roads that can be reached from it in each time are
 // shaded: the shortest time green, then orange, red, purple and blue.  A box lists the miles of
 // road in each.  It uses Find Route's road network, speeds, one-way rules and penalties (see
-// driveTime() in routeworker.js).  Another left-click makes a new area; a right-click ends the
-// tool (the area stays on the map); Esc ends it and removes the area.
-const DRIVE_PROMPT = 'Drive-Time Area: left-click the starting point.  Right-click ends the tool; Esc also removes the area.';
+// driveTime() in routeworker.js).  Another left-click makes a new area.  The tool stays on until
+// another tool or choosing it again (the area stays on the map), or Esc or the Cancel button of
+// the minutes box (the tool ends; Esc also removes the area).
+const DRIVE_PROMPT = 'Drive-Time Area: left-click the starting point.  Esc or another tool ends Drive-Time Area (Esc also removes the area).';
 const DRIVE_COLORS = ['rgba(0,170,60,0.86)', 'rgba(255,150,0,0.86)', 'rgba(220,30,30,0.86)', 'rgba(150,60,200,0.86)', 'rgba(0,110,230,0.86)'];
 const DRIVE_COLOR_NAMES = ['green', 'orange', 'red', 'purple', 'blue'];
 const DRIVE_MAX_MINUTES = 120;
@@ -1863,7 +1911,7 @@ async function driveClick(p) {
       return;
     }
     const minutes = await askDriveMinutes();
-    if (!minutes) return;
+    if (!minutes) { setDriveMode(false); return; }     // Cancel (or Esc) in the minutes box ends the tool.
     canvas.classList.add('busy');
     const info = (await routeRequest('driveTime', { from: clicked, minutes })).info;
     if (!info.found) {
@@ -1993,7 +2041,12 @@ function showRecord(sel, rec) {
   $('recordCopy').onclick = () => {
     navigator.clipboard.writeText(rec.fields.map((f) => `${f.name}\t${f.value}`).join('\n')).catch(() => {});
   };
-  $('recordDlg').showModal();
+  // Close keeps ID on for the next click; Cancel (or Esc) ends ID.
+  const dlg = $('recordDlg');
+  dlg.oncancel = () => { dlg.returnValue = 'cancel'; };
+  dlg.onclose = () => { if (dlg.returnValue === 'cancel' && idMode) setIdMode(false); };
+  dlg.returnValue = '';
+  dlg.showModal();
 }
 
 function showMessage(title, text) {
@@ -2061,7 +2114,7 @@ canvas.addEventListener('pointermove', (e) => {
     zoomMouse = p;
     invalidate();
   }
-  if (measureMode && measurePoints.length > 0 && e.pointerType === 'mouse') {   // Distance: the rubber band follows the mouse.
+  if (measureMode && measurePoints.length > 0 && !measureFinished && e.pointerType === 'mouse') {   // Distance: the rubber band follows the mouse.
     measureMouse = p;
     updateMeasureLive();
     invalidate();
@@ -2085,15 +2138,14 @@ canvas.addEventListener('pointerup', (e) => {
     else if (markupMode && !lastDragMoved && data) markupClick(p);
     else if (driveMode && !lastDragMoved && data) driveClick(p);
     else if (idMode && !idBusy && data) identify(p);
-  } else if (e.button === 2 && driveMode) {
-    setDriveMode(false);                // Right-click ends Drive-Time Area (the area stays on the map).
   } else if (e.button === 2 && markupMode) {
     markupFinishLine();                 // Right-click finishes a markup line.
   } else if (e.button === 2 && measureMode) {
-    setMeasureMode(false);              // Right-click ends measuring.
+    finishMeasurement();                // Right-click finishes this measurement; the tool stays on.
   } else if (e.button === 2 && routeMode) {
-    setRouteMode(false);                // Right-click ends Route (the route stays on the map).
+    finishRoute();                      // Right-click finishes this route (it stays on the map); the tool stays on.
   }
+  // Drive-Time Area: each left-click makes a finished area, so a right-click does nothing.
 });
 canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('lostpointercapture', endDrag);
@@ -2135,12 +2187,12 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  if (e.key !== 'Escape' || document.querySelector('dialog[open]:modal')) return;   // A modal box handles its own Esc.
   if (!ui.toolsMenu.hidden) closeToolsMenu();
-  else if (!ui.bmMenu.hidden) closeBookmarkMenu();
+  else if (markupMode) setMarkupMode(false);          // Cancels the markup being made; the next Esc closes Manage Markups.
+  else if (toolWin) closeToolWin();                   // Find, Go to Lat Lon, Bookmarks, Markups.
   else if (idMode) setIdMode(false);
   else if (copyMode) setCopyMode(false);
-  else if (markupMode) setMarkupMode(false);
   else if (driveMode) escapeDrive();
   else if (measureMode) setMeasureMode(false);
   else if (zoomWindowMode) setZoomWindowMode(false);
@@ -2172,17 +2224,14 @@ ui.latLon.onclick = askLatLon;
 ui.copyLatLon.onclick = () => { closeToolsMenu(); if (data) setCopyMode(!copyMode); };
 ui.route.onclick = () => { closeToolsMenu(); if (data && routeReady) setRouteMode(!routeMode); };
 ui.driveTime.onclick = () => { closeToolsMenu(); if (data && routeReady) setDriveMode(!driveMode); };
-// ID, Window and Drag stay on until Esc, a second click on their own button, or a click on any
-// other toolbar button.
+// Choosing a tool (Window, Drag, or a tool in the Tools list) ends the other tools; its own click
+// (handled first) turned it on or off.  Zoom, pan, <Prev Next>, Google and Street View do not.
 $('toolbar').addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (!b || b === ui.tools) return;    // Opening the Tools list keeps the tool that is on (ID is in it).
-  if (b !== ui.id && idMode) setIdMode(false);
-  if (b !== ui.zoomWindow && zoomWindowMode) setZoomWindowMode(false);
-  if (b !== ui.drag && dragMode) setDragMode(false);
-  if (b !== ui.copyLatLon && copyMode) setCopyMode(false);
-  // Route ends with ID, Distance, Window or Drag (zooming and panning keep it on).
-  if (routeMode && [ui.id, ui.measure, ui.area, ui.zoomWindow, ui.drag].includes(b)) setRouteMode(false);
+  if (!b) return;
+  const isTool = b === ui.zoomWindow || b === ui.drag ||
+    (b.closest('#toolsMenu') && b !== ui.google && b !== ui.streetView);
+  if (isTool) endOtherTools(b);
 });
 
 // ---- Last view (restored at the next visit) ----
@@ -2331,40 +2380,42 @@ function saveBookmarks(list) {
   }
 }
 
-function closeBookmarkMenu() {
-  ui.bmMenu.hidden = true;
-  ui.bookmarks.setAttribute('aria-expanded', 'false');
+/**
+ * Manage Bookmarks: a panel beside the map with the saved views A-Z (click one to zoom to it),
+ * New..., Delete and Cancel.  It stays open until Cancel, Esc, choosing it again, or another tool.
+ */
+let bookmarkSelected = null;            // The name of the bookmark last clicked.
+function openBookmarksPanel() {
+  closeToolsMenu();
+  if (!data) return;
+  if (toolWin && toolWin.button === ui.bookmarks) { closeToolWin(); return; }   // Choosing it again ends it.
+  const panel = $('bmPanel');
+  panel.hidden = false;
+  fillBookmarksPanel();
+  placePanel(panel);
+  openToolWin(panel, ui.bookmarks, () => { panel.hidden = true; });
 }
 
-/** The Bookmarks list: New..., then the saved names A-Z (click to zoom; x deletes, after a second click). */
-function openBookmarkMenu() {
-  const menu = ui.bmMenu;
-  menu.textContent = '';
-  const add = (tag, props) => menu.appendChild(Object.assign(document.createElement(tag), props));
-  add('button', { className: 'bmNew', type: 'button', textContent: 'New…', title: 'Save the map view now on the screen under a name',
-    onclick: () => { closeBookmarkMenu(); newBookmark(); } });
-  add('hr', {});
+function fillBookmarksPanel() {
+  const box = $('bmList');
+  box.textContent = '';
   const list = loadBookmarks().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  if (list.length === 0) add('div', { className: 'bmEmpty', textContent: '(no bookmarks saved yet)' });
+  if (list.length === 0) box.appendChild(Object.assign(document.createElement('div'), { className: 'mkEmpty', textContent: '(no bookmarks yet: New… saves this view)' }));
+  if (!list.some((b) => b.name === bookmarkSelected)) bookmarkSelected = null;
   for (const bm of list) {
-    const row = add('div', { className: 'bmRow' });
-    row.append(
-      Object.assign(document.createElement('button'), { className: 'bmName', type: 'button', textContent: bm.name, title: 'Zoom to this view',
-        onclick: () => { closeBookmarkMenu(); zoomToBookmark(bm); } }),
-      Object.assign(document.createElement('button'), { className: 'bmDel', type: 'button', textContent: '✕', title: 'Delete this bookmark',
-        onclick: (e) => {
-          const del = e.currentTarget;
-          if (!del.classList.contains('confirm')) {           // First click: ask.
-            del.classList.add('confirm');
-            del.textContent = 'Delete?';
-            return;
-          }
-          if (saveBookmarks(loadBookmarks().filter((b) => b.name !== bm.name))) setStatus(`Bookmark "${bm.name}" deleted.`);
-          openBookmarkMenu();
-        } }));
+    box.appendChild(Object.assign(document.createElement('button'), {
+      type: 'button', className: 'mkRow' + (bm.name === bookmarkSelected ? ' selected' : ''), textContent: bm.name,
+      title: 'Zoom to this view', onclick: () => { bookmarkSelected = bm.name; fillBookmarksPanel(); zoomToBookmark(bm); } }));
   }
-  menu.hidden = false;
-  ui.bookmarks.setAttribute('aria-expanded', 'true');
+  $('bmPanelDelete').disabled = !bookmarkSelected;
+}
+
+function deleteBookmark() {
+  const name = bookmarkSelected;
+  if (!name || !confirm(`Delete the bookmark "${name}"?`)) return;
+  if (saveBookmarks(loadBookmarks().filter((b) => b.name !== name))) setStatus(`Bookmark "${name}" deleted.`);
+  bookmarkSelected = null;
+  fillBookmarksPanel();
 }
 
 function newBookmark() {
@@ -2395,6 +2446,8 @@ function newBookmark() {
     const list = loadBookmarks().filter((b) => b.name.toUpperCase() !== name.toUpperCase());
     list.push({ name, minLon: Math.min(a.lon, c.lon), minLat: Math.min(a.lat, c.lat), maxLon: Math.max(a.lon, c.lon), maxLat: Math.max(a.lat, c.lat) });
     if (saveBookmarks(list)) setStatus(`Bookmark "${name}" saved.`);
+    bookmarkSelected = name;
+    if (!$('bmPanel').hidden) fillBookmarksPanel();
   };
   $('bmCancel').onclick = () => dlg.close('cancel');   // Not a submit button, so Enter saves.
   dlg.returnValue = '';
@@ -2416,7 +2469,8 @@ function zoomToBookmark(bm) {
 
 // ======================================================================================
 // Manage Markups: points and lines the user draws on the map, each with a text.  Tools >
-// Manage Markups opens a small panel with the list and New and Delete buttons.  New asks
+// Manage Markups opens a small panel with the list and New, Delete and Cancel buttons (it stays
+// open until Cancel, Esc, choosing it again, or another tool).  New asks
 // Point or Line and the text; then a point is one click on the map, a line is clicks for its
 // points and a right-click to finish (Esc cancels).  A click on an entry recenters the map on
 // that markup at the map scale it was made at.  Every markup is drawn in magenta with its text.
@@ -2461,43 +2515,56 @@ function sameMarkup(a, b) {
   return a && b && a.text === b.text && a.line === b.line && JSON.stringify(a.pts) === JSON.stringify(b.pts);
 }
 
-/** The panel: the markups A-Z (click to go there), New and Delete. */
+/**
+ * The panel: the markups A-Z (click to go there), New, Delete and Cancel.  It stays open until
+ * Cancel, Esc, choosing it again, or another tool.
+ */
 function openMarkupsPanel() {
   if (!data) return;
   closeToolsMenu();
-  $('mkPanel').hidden = false;
+  if (toolWin && toolWin.button === ui.markups) { closeToolWin(); return; }    // Choosing it again ends it.
+  const panel = $('mkPanel');
+  panel.hidden = false;
   fillMarkupsPanel();
-  placeMarkupsPanel();
+  placePanel(panel);
+  openToolWin(panel, ui.markups, () => {
+    if (markupMode) setMarkupMode(false);              // Closing the panel ends a markup being made.
+    panel.hidden = true;
+  });
 }
 
-// The panel opens in the center of the screen the first time; the user can move it by its title
-// bar (mouse or finger), and it opens again where it was left.
-let mkPanelPos = null;
-function placeMarkupsPanel() {
-  const panel = $('mkPanel'), r = panel.getBoundingClientRect();
-  const x = mkPanelPos ? mkPanelPos.x : (innerWidth - r.width) / 2, y = mkPanelPos ? mkPanelPos.y : (innerHeight - r.height) / 2;
+// A panel (Markups, Bookmarks) opens the first time in the center of the screen (Markups) or at the
+// top right of the map (Bookmarks); the user can move it by its title bar (mouse or finger), and it
+// opens again where it was left.
+const panelPos = {};
+function placePanel(panel) {
+  const r = panel.getBoundingClientRect(), pos = panelPos[panel.id];
+  let x, y;
+  if (pos) ({ x, y } = pos);
+  else if (panel.id === 'mkPanel') { x = (innerWidth - r.width) / 2; y = (innerHeight - r.height) / 2; }
+  else { const m = $('mapArea').getBoundingClientRect(); x = m.right - r.width - 12; y = m.top + 48; }
   panel.style.left = Math.round(Math.max(0, Math.min(x, innerWidth - r.width))) + 'px';
   panel.style.top = Math.round(Math.max(0, Math.min(y, innerHeight - r.height))) + 'px';
 }
-(() => {
-  const head = document.querySelector('#mkPanel .mkHead');
+for (const panel of document.querySelectorAll('.toolPanel')) {
+  const head = panel.querySelector('.mkHead');
   let grab = null;
   head.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
-    const r = $('mkPanel').getBoundingClientRect();
+    const r = panel.getBoundingClientRect();
     grab = { dx: e.clientX - r.left, dy: e.clientY - r.top };
     head.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
   head.addEventListener('pointermove', (e) => {
     if (!grab) return;
-    mkPanelPos = { x: e.clientX - grab.dx, y: e.clientY - grab.dy };
-    placeMarkupsPanel();
+    panelPos[panel.id] = { x: e.clientX - grab.dx, y: e.clientY - grab.dy };
+    placePanel(panel);
   });
   const end = () => { grab = null; };
   head.addEventListener('pointerup', end);
   head.addEventListener('pointercancel', end);
-})();
+}
 function fillMarkupsPanel() {
   const box = $('mkList');
   box.textContent = '';
@@ -2663,7 +2730,6 @@ function midwayAlong(pts) {
 
 // ---- Tools: the drop-down list of Find, Route, Distance and Bookmarks ----
 function openToolsMenu() {
-  closeBookmarkMenu();
   ui.toolsMenu.hidden = false;
   ui.tools.setAttribute('aria-expanded', 'true');
 }
@@ -2673,15 +2739,75 @@ function closeToolsMenu() {
 }
 ui.tools.onclick = () => {
   if (!data) return;
-  if (ui.toolsMenu.hidden && ui.bmMenu.hidden) openToolsMenu();
-  else { closeToolsMenu(); closeBookmarkMenu(); }
+  if (ui.toolsMenu.hidden) openToolsMenu();
+  else closeToolsMenu();
 };
-// Bookmarks (in the Tools list) replaces the list with the bookmark list.
-ui.bookmarks.onclick = () => { if (!data) return; closeToolsMenu(); openBookmarkMenu(); };
+ui.bookmarks.onclick = openBookmarksPanel;
+$('bmPanelNew').onclick = newBookmark;
+$('bmPanelDelete').onclick = deleteBookmark;
+$('bmPanelCancel').onclick = closeToolWin;
+$('bmPanelClose').onclick = closeToolWin;
 ui.markups.onclick = openMarkupsPanel;
 $('mkNew').onclick = newMarkup;
 $('mkDelete').onclick = deleteMarkup;
-$('mkClose').onclick = () => { $('mkPanel').hidden = true; };
+$('mkClose').onclick = closeToolWin;
+$('mkCancelPanel').onclick = closeToolWin;
+
+// ======================================================================================
+// Tools stay on until Esc, their Cancel button, choosing them again, or choosing another tool.
+// Map tools (Window, Drag, ID, Find Route, Copy Lat Lon, Measure Distance, Measure Area,
+// Drive-Time Area) stay on after each use.  Window tools (Find Street, Find Intersection, Find
+// Address ..., Go to Lat Lon, Manage Bookmarks, Manage Markups) stay open beside the map after
+// each Find / Go to / pick, ready for the next one.  Only one tool is on at a time.  Zoom, pan,
+// <Prev, Next>, Launch Google Map and Launch Street View leave the tool on.
+let toolWin = null;                     // The open window tool: {el, button, close}, or null.
+
+/** Note el as the open window tool of button (choosing button again or another tool closes it). */
+function openToolWin(el, button, close) {
+  closeToolWin();
+  toolWin = { el, button, close };
+  button.setAttribute('aria-pressed', 'true');
+}
+
+/** Close the open window tool (Find, Go to Lat Lon, Bookmarks, Markups); true if one was open. */
+function closeToolWin() {
+  if (!toolWin) return false;
+  const w = toolWin;
+  toolWin = null;
+  w.button.setAttribute('aria-pressed', 'false');
+  w.close();
+  return true;
+}
+
+/** End every tool except keep's (the toolbar button or Tools item just chosen; its own click turned it on or off). */
+function endOtherTools(keep) {
+  if (idMode && keep !== ui.id) setIdMode(false);
+  if (dragMode && keep !== ui.drag) setDragMode(false);
+  if (zoomWindowMode && keep !== ui.zoomWindow) setZoomWindowMode(false);
+  if (measureMode && keep !== (measureArea ? ui.area : ui.measure)) setMeasureMode(false);
+  if (routeMode && keep !== ui.route) setRouteMode(false);
+  if (copyMode && keep !== ui.copyLatLon) setCopyMode(false);
+  if (driveMode && keep !== ui.driveTime) setDriveMode(false);
+  if (markupMode && keep !== ui.markups) setMarkupMode(false);
+  if (toolWin && toolWin.button !== keep) closeToolWin();
+}
+
+/** Show a non-modal dialog (Find, Go to Lat Lon) as the window tool of button, at the top right of the map. */
+function showToolDialog(dlg, button) {
+  openToolWin(dlg, button, () => { if (dlg.open) dlg.close(); });
+  dlg.classList.add('toolWin');
+  // Closed another way (it should not be): forget it.
+  dlg.onclose = () => {
+    if (toolWin && toolWin.el === dlg) { toolWin.button.setAttribute('aria-pressed', 'false'); toolWin = null; }
+  };
+  if (!dlg.open) dlg.show();
+}
+
+/** Typing in a window tool's box is not a map shortcut; Esc there closes the window tool. */
+function toolInputKeys(e) {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeToolWin(); }
+}
 
 /**
  * Google Map: the Google Maps address for the center of this view at about the same scale.
@@ -2720,7 +2846,6 @@ ui.streetView.onclick = () => {
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#toolsWrap')) return;
   if (!ui.toolsMenu.hidden) closeToolsMenu();
-  if (!ui.bmMenu.hidden) closeBookmarkMenu();
 });
 
 async function chooseFolder() {
@@ -2768,7 +2893,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=70');
+    const m = await import('./testhooks.js?v=71');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

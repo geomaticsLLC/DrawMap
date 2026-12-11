@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrawMap</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffcc'/%3E%3Cpath d='M1 12 L6 6 L10 9 L15 3' stroke='gray' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='6' cy='6' r='1.6' fill='red'/%3E%3Ccircle cx='10' cy='9' r='1.6' fill='red'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/app.css?v=70">
+  <link rel="stylesheet" href="css/app.css?v=71">
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Map tools">
@@ -36,20 +36,19 @@
         <div id="findItems"></div>
         <button id="btnRoute" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Fastest route: left-click the start point, then the end point; more clicks extend the route" disabled hidden>Find Route</button>
         <hr class="menuSep" role="separator">
-        <button id="btnLatLon" class="menuItem" role="menuitem" title="Go to a latitude and longitude" disabled>Go to Lat Lon&hellip;</button>
+        <button id="btnLatLon" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Go to a latitude and longitude" disabled>Go to Lat Lon&hellip;</button>
         <button id="btnCopyLatLon" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Click a spot on the map to copy its latitude and longitude" disabled>Copy Lat Lon</button>
-        <button id="btnMeasure" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Measure distances: left-click points, right-click or ESC to finish" disabled>Measure Distance</button>
-        <button id="btnArea" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Measure an area: left-click the corners, right-click or ESC to finish" disabled>Measure Area</button>
+        <button id="btnMeasure" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Measure distances: left-click points, right-click to finish one; Esc or another tool ends it" disabled>Measure Distance</button>
+        <button id="btnArea" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Measure an area: left-click the corners, right-click to finish one; Esc or another tool ends it" disabled>Measure Area</button>
         <button id="btnDriveTime" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Drive-Time Area: loading the road network..." disabled hidden>Drive-Time Area</button>
         <hr class="menuSep" role="separator">
         <button id="btnGoogle" class="menuItem" role="menuitem" title="Open Google Maps in a new tab at the center of this view, at about the same scale" disabled>Launch Google Map</button>
         <button id="btnStreetView" class="menuItem" role="menuitem" title="Open Google Street View in a new tab at the center of this view (the nearest street photo)" disabled>Launch Street View</button>
-        <button id="btnBookmarks" class="menuItem" role="menuitem" aria-haspopup="menu" aria-expanded="false" title="Saved map views: pick one to zoom to it, or New&hellip; to save this view" disabled>Manage Bookmarks &#9656;</button>
-        <button id="btnMarkups" class="menuItem" role="menuitem" title="Points and lines with your own text, drawn on the map: New, Delete, or pick one to go there" disabled>Manage Markups...</button>
+        <button id="btnBookmarks" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Saved map views: pick one to zoom to it, or New&hellip; to save this view" disabled>Manage Bookmarks&hellip;</button>
+        <button id="btnMarkups" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Points and lines with your own text, drawn on the map: New, Delete, or pick one to go there" disabled>Manage Markups...</button>
         <hr class="menuSep" role="separator">
         <button id="btnId" class="menuItem toggle" role="menuitemcheckbox" aria-pressed="false" title="Identify: then click near a symbol to see its DBF record; click ID again or press Esc to stop" disabled>ID</button>
       </div>
-      <div id="bmMenu" class="dropMenu" role="menu" hidden><!-- Filled by app.js. --></div>
     </span>
     <span class="spring"></span>
     <button id="btnOpen" title="Open the folder with DrawMap_LinesAndPoints.cfg and the Shape files">Open Folder&hellip;</button>
@@ -64,11 +63,17 @@
     <div id="measureLive" hidden></div>
     <pre id="routeBox" hidden></pre>
     <pre id="driveBox" hidden></pre>
-    <!-- Manage Markups: the list, with New and Delete. -->
-    <div id="mkPanel" hidden>
-      <div class="mkHead"><span>Manage Markups</span><button type="button" id="mkClose" title="Close">&#10005;</button></div>
-      <div id="mkList"></div>
-      <div class="mkButtons"><button type="button" id="mkNew">New&hellip;</button><button type="button" id="mkDelete" disabled>Delete</button></div>
+    <!-- Manage Markups: the list, with New, Delete and Cancel. -->
+    <div id="mkPanel" class="toolPanel" hidden>
+      <div class="mkHead"><span>Manage Markups</span><button type="button" id="mkClose" title="Cancel: close Manage Markups">&#10005;</button></div>
+      <div id="mkList" class="panelList"></div>
+      <div class="mkButtons"><button type="button" id="mkNew">New&hellip;</button><button type="button" id="mkDelete" disabled>Delete</button><button type="button" id="mkCancelPanel">Cancel</button></div>
+    </div>
+    <!-- Manage Bookmarks: the saved views (click one to zoom to it), with New, Delete and Cancel. -->
+    <div id="bmPanel" class="toolPanel" hidden>
+      <div class="mkHead"><span>Manage Bookmarks</span><button type="button" id="bmPanelClose" title="Cancel: close Manage Bookmarks">&#10005;</button></div>
+      <div id="bmList" class="panelList"></div>
+      <div class="mkButtons"><button type="button" id="bmPanelNew" title="Save the map view now on the screen under a name">New&hellip;</button><button type="button" id="bmPanelDelete" disabled>Delete</button><button type="button" id="bmPanelCancel">Cancel</button></div>
     </div>
 
     <div id="startPanel">
@@ -119,7 +124,7 @@
       <h2 id="recordTitle"></h2>
       <div id="recordInfo"></div>
       <div class="tableWrap"><table id="recordTable"><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody></tbody></table></div>
-      <div class="buttons"><button type="button" id="recordCopy">Copy</button><button value="close" autofocus>Close</button></div>
+      <div class="buttons"><button type="button" id="recordCopy">Copy</button><button value="close" autofocus title="Close this record; ID stays on for the next click">Close</button><button value="cancel" title="Close this record and end ID">Cancel</button></div>
     </form>
   </dialog>
 
@@ -131,7 +136,8 @@
     </form>
   </dialog>
   <!-- A short note that closes itself (Copy Lat Lon). -->
-  <dialog id="noteDlg"><h2>Copy Lat Lon</h2><p id="noteText"></p></dialog>
+  <dialog id="noteDlg"><form method="dialog"><h2>Copy Lat Lon</h2><p id="noteText"></p>
+    <div class="buttons"><button value="cancel" id="noteCancel" title="End Copy Lat Lon">Cancel</button></div></form></dialog>
 
   <dialog id="lookupDlg">
     <form method="dialog">
@@ -184,6 +190,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=70"></script>
+  <script type="module" src="js/app.js?v=71"></script>
 </body>
 </html>
