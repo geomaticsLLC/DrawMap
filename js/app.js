@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=72';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=72';
-import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=72';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=72';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=73';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=73';
+import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=73';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=73';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -48,7 +48,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=72', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=73', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -1533,7 +1533,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=72', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=73', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2846,7 +2846,7 @@ ui.google.onclick = () => {
  * the point on the street nearest the click (Google's Maps URLs, map_action=pano).  A "street" is a
  * line of a street layer (a line layer that Find Street or Find Address searches; if there is none,
  * any line layer) drawn within STREET_VIEW_PX screen pixels of the click.  Where there is none, a
- * warning shows in the middle of the window for two seconds and nothing opens.  The tool stays on;
+ * warning shows in the middle of the window for five seconds and nothing opens.  The tool stays on;
  * Esc, choosing it again, another tool, or Cancel in the warning ends it.
  */
 const STREET_VIEW_PX = 10;
@@ -2884,7 +2884,7 @@ async function streetViewClick(p) {
     streetViewBusy = false;
   }
   if (!sel || sel.featureIndex === undefined || sel.distance > STREET_VIEW_PX * dpr) {
-    showTimedNote('There is no street under the cursor.  Click on a street to open Street View.', 2000,
+    showTimedNote('There is no street under the cursor.  Click on a street to open Street View.', 5000,
       'Launch Street View', () => { if (streetViewMode) setStreetViewMode(false); });
     return;
   }
@@ -2946,7 +2946,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=72');
+    const m = await import('./testhooks.js?v=73');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }
