@@ -10,11 +10,15 @@
 //   LAYERn_SYMBOL_SIZE_MM  Symbol size, or line width for LINE, in millimeters (default 1).
 //   LAYERn_SYMBOL_COLOR    Color name (RED, DarkGreen, PALE YELLOW ...), #RRGGBB, or R,G,B.
 //                          LAYERn_SYNBOL_COLOR is accepted too.  Default RED.
-//   LAYERn_COLOR_FIELD     Point layers: color the symbols by the number in this DBF field.
-//   LAYERn_COLOR_RANGES    Its ranges and their colors, e.g. 0-100:BLUE, 100-500:GREEN, 500+:RED.  A
-//                          range includes its lower number but not its upper one; 500+ is 500 and
-//                          over, <0 is under 0.  Other points keep SYMBOL_COLOR.  The highest
-//                          range is drawn on top, and the legend lists the ranges.
+//   LAYERn_COLOR_FIELD     Color the features by the value of this DBF field: points and lines are
+//                          drawn in the color, polygons are filled with it (see FILL_OPACITY).  Needs
+//                          COLOR_RANGES or COLOR_VALUES.  Other features keep the layer's own colors.
+//   LAYERn_COLOR_RANGES    Ranges of numbers and their colors, e.g. 0-100:BLUE, 100-500:GREEN, 500+:RED.
+//                          A range includes its lower number but not its upper one; 500+ is 500 and
+//                          over, <0 is under 0.  The highest range is drawn on top.
+//   LAYERn_COLOR_VALUES    Single values, text or numbers, with their colors and (optional) names for
+//                          the legend, e.g. D:BLUE:Democrat, R:RED:Republican.  Capitals do not count.
+//                          A value or name with , ; or : goes in double quotes; "" is the blank value.
 //   LAYERn_FILL_COLOR      Polygon layers: fill color, written the same way (default: no fill).
 //                          The outline is still drawn on top in SYMBOL_COLOR; holes stay empty.
 //   LAYERn_FILL_OPACITY    Opacity of the fill in percent, 0 to 100 (default 100 = solid).
@@ -72,7 +76,7 @@ const ROUTING_KEYS = ['ROADS_SHAPEFILE', 'GRAPH_FILE', 'SPEED_FIELD', 'ONEWAY_FI
   'DEFAULT_SPEED_MPH', 'SNAP_TOLERANCE_M', 'TEST_ROUTES'];
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
   'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR', 'STREET_SUFFIX_FILE', ...ROUTING_KEYS];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_COLOR_FIELD|_COLOR_RANGES|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT|_LOOKUP_SUFFIX|_ADDRESS_RANGES|_ADDRESS_STREET|_ADDRESS_TOWN|_ADDRESS_LABEL|_ADDRESS_ORDER|_LABEL_FIELDS|_LABEL_SCALE)?$/i;
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_COLOR_FIELD|_COLOR_RANGES|_COLOR_VALUES|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT|_LOOKUP_SUFFIX|_ADDRESS_RANGES|_ADDRESS_STREET|_ADDRESS_TOWN|_ADDRESS_LABEL|_ADDRESS_ORDER|_LABEL_FIELDS|_LABEL_SCALE)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -341,17 +345,25 @@ function readLayer(n, value, errors) {
     else errors.push(`${key}_SYMBOL_COLOR must be a color name, #RRGGBB, or R,G,B (found "${c}").`);
   }
 
-  // LAYERn_COLOR_FIELD and LAYERn_COLOR_RANGES (point layers; the field is checked when the layer is loaded).
+  // LAYERn_COLOR_FIELD with LAYERn_COLOR_RANGES or LAYERn_COLOR_VALUES (the field is checked when the layer is loaded).
   layer.colorField = '';
   layer.colorRanges = [];
-  const colorFields = fieldList('_COLOR_FIELD'), rangeText = value(`${key}_COLOR_RANGES`);
+  layer.colorByValue = false;
+  const colorFields = fieldList('_COLOR_FIELD'), rangeText = value(`${key}_COLOR_RANGES`), valueText = value(`${key}_COLOR_VALUES`);
+  const colorFieldGiven = value(`${key}_COLOR_FIELD`).length > 0;
   if (colorFields.length > 1) errors.push(`${key}_COLOR_FIELD must be one field.`);
-  else if (colorFields.length === 1 && rangeText.length === 0) errors.push(`${key}_COLOR_FIELD needs ${key}_COLOR_RANGES.`);
-  else if (rangeText.length > 0 && value(`${key}_COLOR_FIELD`).length === 0) errors.push(`${key}_COLOR_RANGES needs ${key}_COLOR_FIELD.`);
-  if (rangeText.length > 0) {
+  else if (colorFields.length === 1 && rangeText.length === 0 && valueText.length === 0) errors.push(`${key}_COLOR_FIELD needs ${key}_COLOR_RANGES or ${key}_COLOR_VALUES.`);
+  else if (rangeText.length > 0 && !colorFieldGiven) errors.push(`${key}_COLOR_RANGES needs ${key}_COLOR_FIELD.`);
+  else if (valueText.length > 0 && !colorFieldGiven) errors.push(`${key}_COLOR_VALUES needs ${key}_COLOR_FIELD.`);
+  if (rangeText.length > 0 && valueText.length > 0) {
+    errors.push(`${key} can have ${key}_COLOR_RANGES or ${key}_COLOR_VALUES, not both.`);
+  } else if (rangeText.length > 0) {
     layer.colorRanges = readColorRanges(`${key}_COLOR_RANGES`, rangeText, errors);
-    if (colorFields.length === 1) layer.colorField = colorFields[0];
+  } else if (valueText.length > 0) {
+    layer.colorRanges = readColorValues(`${key}_COLOR_VALUES`, valueText, errors);
+    layer.colorByValue = true;
   }
+  if (colorFields.length === 1) layer.colorField = colorFields[0];
 
   // LAYERn_FILL_COLOR and LAYERn_FILL_OPACITY (polygon layers; checked when the layer is loaded).
   layer.fill = null;
@@ -360,7 +372,7 @@ function readLayer(n, value, errors) {
   if (fo.length > 0) {
     const pct = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(fo) ? parseFloat(fo) : NaN;
     if (!(pct >= 0 && pct <= 100)) errors.push(`${key}_FILL_OPACITY must be a percentage from 0 to 100 (found "${fo}").`);
-    else if (fc.length === 0) errors.push(`${key}_FILL_OPACITY needs ${key}_FILL_COLOR.`);
+    else if (fc.length === 0 && !colorFieldGiven) errors.push(`${key}_FILL_OPACITY needs ${key}_FILL_COLOR or ${key}_COLOR_FIELD.`);
     else layer.fillOpacity = Math.round(pct * 2.55) / 255;    // Same steps as the desktop's alpha.
   }
   if (fc.length > 0) {
@@ -375,7 +387,7 @@ function readLayer(n, value, errors) {
  * A COLOR_RANGES setting, e.g. "0-100:BLUE, 100-500:GREEN, 500+:RED" (the same rules as
  * ColorRanges.vb in the Windows DrawMap)  ->  [{lo, hi, color, label}], lowest first: lo <= value < hi.
  */
-const MAX_RANGES = 50;
+const MAX_RANGES = 100;
 export function readColorRanges(key, text, errors) {
   const num = '[+-]?(?:\\d+\\.?\\d*|\\.\\d+)';
   const found = [...text.matchAll(new RegExp(`(?:^|[,;])\\s*(?:<\\s*(${num})|(${num})\\s*\\+|(${num})\\s*-\\s*(${num}))\\s*:`, 'g'))];
@@ -404,6 +416,46 @@ export function readColorRanges(key, text, errors) {
     if (list[i].lo < list[i - 1].hi) errors.push(`${key}: the ranges ${list[i - 1].label} and ${list[i].label} overlap.`);
   }
   return list;
+}
+
+/**
+ * A COLOR_VALUES setting, e.g. "D:BLUE:Democrat, R:RED:Republican" (the same rules as ColorRanges.vb)
+ * ->  [{value, number, color, label}] in the order given.  value is as compared (see normalizeValue);
+ * number is the value as a number, or NaN.
+ */
+export function readColorValues(key, text, errors) {
+  const pattern = /\s*("[^"]*"|[^,;:"]+):\s*(\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}|[^,;:"]+)(?::\s*("[^"]*"|[^,;:"]*))?\s*(?:[,;]|$)/y;
+  const unquote = (s) => { const t = s.trim(); return t.length >= 2 && t[0] === '"' ? t.slice(1, -1).trim() : t; };
+  const list = [];
+  let at = 0;
+  while (text.slice(at).trim().length > 0) {
+    pattern.lastIndex = at;
+    const m = pattern.exec(text);
+    if (!m) {
+      errors.push(`${key} must be values with colors, like D:BLUE:Democrat, R:RED:Republican (problem at "${text.slice(at).trim()}").`);
+      return list;
+    }
+    at = pattern.lastIndex;
+    const shown = unquote(m[1]);
+    const r = { value: normalizeValue(shown), number: numberOf(shown), color: parseColor(m[2]), label: unquote(m[3] || '') || shown || '(blank)' };
+    if (!r.color) errors.push(`${key}: the color of "${shown}" must be a color name, #RRGGBB, or R,G,B (found "${m[2].trim()}").`);
+    if (list.some((x) => x.value === r.value || x.number === r.number)) errors.push(`${key}: the value "${shown}" is given twice.`);
+    list.push(r);
+  }
+  if (list.length > MAX_RANGES) errors.push(`${key} can have at most ${MAX_RANGES} values.`);
+  return list;
+}
+
+/** A value as it is compared for COLOR_VALUES: in capitals, with single spaces. */
+export function normalizeValue(s) {
+  return s.trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
+/** The number in a text, or NaN. */
+export function numberOf(s) {
+  const t = s.trim();
+  const v = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t) ? +t : NaN;
+  return Number.isFinite(v) ? v : NaN;
 }
 
 function readLatLon(key, value, errors) {

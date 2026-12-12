@@ -8,10 +8,10 @@
 // The map image is drawn by a Web Worker (worker.js), OVERSCAN of the map size larger on every
 // side, so dragging shows real map at the edges; the old image is shown moved/scaled meanwhile.
 
-import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=75';
-import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=75';
-import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=75';
-import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=75';
+import { parseConfig, CONFIG_FILE_NAME, cssColor, parseSuffixCsv, applySuffix, fullToSuffix } from './config.js?v=76';
+import { pickFolder, folderFromFileList, storedFolder, canPickFolder, readText, findShapeFile, sampleFolder } from './sources.js?v=76';
+import { geodeticDistance, geodeticAzimuth, quadrantBearing } from './geo.js?v=76';
+import { polygonAreaSqMeters, areaText, parseLatLon, MAX_LAT, MIN_WEST, MAX_WEST } from './areatools.js?v=76';
 
 const MARGIN_MM = 6;
 const MAX_ZOOM = 2 ** 20;
@@ -48,7 +48,7 @@ const ui = {
 };
 
 // ---- Worker requests ----
-const worker = new Worker(new URL('./worker.js?v=75', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=76', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 1;
 worker.onmessage = (e) => {
@@ -241,7 +241,7 @@ async function loadLayers(c) {
       layers: c.layers.map((lc) => ({
         name: lc.name, displayName: lc.displayName, files: lc.files,
         symbolType: lc.symbolType, symbolTypeGiven: lc.symbolTypeGiven, fill: lc.fill,
-        colorField: lc.colorField, colorRanges: lc.colorRanges,
+        colorField: lc.colorField, colorRanges: lc.colorRanges, colorByValue: lc.colorByValue,
       })),
     }, 'load');
   } catch (err) {
@@ -1127,8 +1127,8 @@ function drawNorthArrow(R) {
 /**
  * Legend at the lower left of R: the title LEGEND, then one row per layer (LAYER1 first) with a check
  * box (checked = the layer is drawn; a click on the row turns it off or on), its symbol, in its color and size, and the Shape file name.  Point layers show their symbol, line
- * layers a line, polygon layers an outlined square.  A layer with COLOR_RANGES has its name and field, then
- * a row for each range.  Returns the legend's right edge (0 if none).
+ * layers a line, polygon layers an outlined square.  A layer with COLOR_FIELD has its name and field, then
+ * a row for each range or value.  Returns the legend's right edge (0 if none).
  */
 const LEGEND_TITLE = 'LEGEND';
 function drawLegend(R) {
@@ -1152,8 +1152,10 @@ function drawLegend(R) {
     };
     if (!lc.colorField) return [row];
     const list = [{ ...row, label: `${row.label} (${lc.colorField})`, hasSymbol: false, h: textH + 2 * dpr }];
-    for (const g of lc.colorRanges) list.push({ ...row, first: false, label: g.label, color: cssColor(g.color) });
-    if (data.layers[k].otherPoints > 0) list.push({ ...row, first: false, label: 'other' });
+    for (const g of lc.colorRanges) {
+      list.push({ ...row, first: false, label: g.label, ...(row.polygon ? { fill: cssColor(g.color, lc.fillOpacity) } : { color: cssColor(g.color) }) });
+    }
+    if (data.layers[k].classCounts[0] > 0) list.push({ ...row, first: false, label: 'other' });
     return list;
   });
   const textW = Math.max(...rows.map((r) => ctx.measureText(r.label).width));
@@ -1187,7 +1189,7 @@ function drawLegend(R) {
     ctx.fillStyle = r.color;
     ctx.strokeStyle = r.color;
     if (!r.hasSymbol) {
-      // The first row of a layer with COLOR_RANGES: only its name.
+      // The first row of a layer with COLOR_FIELD: only its name.
     } else if (r.polygon) {
       const s = Math.min(sampleW, textH) * 0.8;
       if (r.fill) {
@@ -1553,7 +1555,7 @@ const routePending = new Map();
 let routeNextId = 1;
 function routeRequest(type, payload) {
   if (!routeWorker) {
-    routeWorker = new Worker(new URL('./routeworker.js?v=75', import.meta.url), { type: 'module' });
+    routeWorker = new Worker(new URL('./routeworker.js?v=76', import.meta.url), { type: 'module' });
     routeWorker.onmessage = (e) => {
       const m = e.data, p = routePending.get(m.id);
       if (!p) return;
@@ -2966,7 +2968,7 @@ async function start() {
   const params = new URLSearchParams(location.search);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (local && params.has('testdata')) {
-    const m = await import('./testhooks.js?v=75');
+    const m = await import('./testhooks.js?v=76');
     m.install({ openFolder, request, routeRequest, getState, setView, invalidate });
     return;
   }

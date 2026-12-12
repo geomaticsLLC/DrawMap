@@ -127,9 +127,18 @@ LAYER3_FILL_OPACITY=40
 A fill hides the layers drawn under it. Lower layer numbers are drawn on top, so a filled
 layer is usually the last one.
 
-### Points colored by value (COLOR_FIELD)
+### Colors by value (COLOR_FIELD)
 
-The symbols of a point layer can be colored by the number in one of its .DBF fields (all versions):
+Points, lines and polygons can be colored by the value of one of the layer's .DBF fields (all
+versions). Use `COLOR_VALUES` for single values, text or numbers:
+
+```
+LAYER3_COLOR_FIELD=PARTY
+LAYER3_COLOR_VALUES=D:BLUE:Democrat, R:RED:Republican, I:GREEN:Independent
+LAYER3_FILL_OPACITY=40
+```
+
+or `COLOR_RANGES` for ranges of numbers:
 
 ```
 LAYER1_COLOR_FIELD=ELEV
@@ -138,16 +147,20 @@ LAYER1_COLOR_RANGES=0-100:BLUE, 100-500:GREEN, 500-1000:ORANGE, 1000+:RED
 
 | Setting | Meaning |
 |---|---|
-| `LAYERn_COLOR_FIELD` | The field with the numbers. Point layers only. |
-| `LAYERn_COLOR_RANGES` | The ranges and their colors, separated by commas. A range includes its lower number but not its upper one, so 100 is green here. `1000+` is 1000 and over; `<0` is under 0. Colors are written like `SYMBOL_COLOR`. Ranges may not overlap. |
+| `LAYERn_COLOR_FIELD` | The field with the values. It needs `COLOR_VALUES` or `COLOR_RANGES` (one of them, not both). |
+| `LAYERn_COLOR_VALUES` | `value:color` or `value:color:name`, separated by commas. The name is shown in the legend; without one the value is shown. The whole value must match, but capitals and extra spaces do not count, and numbers match as numbers (`1` is also `1.0`). A value or name with a comma, semicolon or colon goes in double quotes. `""` is the blank value, for example `"":GRAY:No data`. |
+| `LAYERn_COLOR_RANGES` | The ranges and their colors, separated by commas. A range includes its lower number but not its upper one, so 100 is green here. `1000+` is 1000 and over; `<0` is under 0. Ranges may not overlap. |
 
-Points whose value is blank, not a number or in no range keep `SYMBOL_COLOR`. The legend lists the
-ranges under the layer's name, with "other" for those points. The symbol and its size stay the
-same for the whole layer. Where points cover each other, the highest range is drawn on top.
+Colors are written like `SYMBOL_COLOR`. Points and lines are drawn in the color. Polygons are filled
+with it, as solid as `FILL_OPACITY` says, and keep their outline in `SYMBOL_COLOR`.
+
+Features with any other value keep the layer's own colors (polygons: `FILL_COLOR`, or no fill). The
+legend lists the values or ranges under the layer's name, with "other" for those features. Where
+points or lines cover each other, the highest range, or the last value in the list, is on top.
 
 The Windows version writes the field's values to a small file, `<shape name>.colors`, beside the
 Shape file. Copy it to the data folder with the Shape files, and the web versions read it instead
-of the whole .DBF file. Without it they read the .DBF file. The ranges and colors are not in the
+of the whole .DBF file. Without it they read the .DBF file. The values' colors, names and ranges are not in the
 file, so you can change them without making it again.
 
 ### Labels along lines (LABEL_FIELDS)
