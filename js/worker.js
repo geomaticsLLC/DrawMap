@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=74';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=75';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -162,6 +162,7 @@ async function load(m) {
       featureCount: L.isLine ? L.featRec.length : L.rec.length,
       vertexCount: L.isLine ? L.coords.length / 2 : L.rec.length,
       utmZone: L.utmZone, hasDbf: !!L.dbf,
+      otherPoints: L.otherPoints || 0, colorSource: L.colorSource || '', classCounts: L.classCounts || null,
     })),
   });
 }
@@ -188,6 +189,8 @@ async function loadLayer(lc, box, whole, progress) {
   else throw new Error(`Shape type ${shapeName} is not supported (point, line and polygon files only).`);
   L.isPolygon = [5, 15, 25].includes(shapeType);
   if (lc.fill && !L.isPolygon) throw new Error(`${lc.name}_FILL_COLOR can only be used for a polygon layer (this is a ${shapeName} layer).`);
+
+  if (lc.colorField && L.isLine) throw new Error(`${lc.name}_COLOR_FIELD can only be used for a point layer (this is a ${shapeName} layer).`);
 
   // Symbol type: default by shape type; LINE only for line/polygon layers and vice versa.
   if (!lc.symbolTypeGiven) {
@@ -231,6 +234,7 @@ async function loadLayer(lc, box, whole, progress) {
     L.recordsRead = r;
     L.xy = xy.done();
     L.rec = rec.done();
+    if (lc.colorField) await colorPoints(L, lc);
   } else {
     const fileIsUtm = fileYmax > 90 && Math.abs(fileXmax) > 180;
     const nb = whole ? { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity }
@@ -297,6 +301,76 @@ async function loadLayer(lc, box, whole, progress) {
   }
   progress(100);
   return L;
+}
+
+/**
+ * Point colors by a DBF field (LAYERn_COLOR_FIELD, LAYERn_COLOR_RANGES): the same rules as ColorRanges.vb
+ * in the Windows DrawMap.  Sets L.cls (each point's range: 0 = none, 1 = the first) and L.drawOrder
+ * (no range first, then the lowest range to the highest, so the highest values end up on top).
+ * The values come from the small file <shape name>.colors the Windows DrawMap writes, or the .DBF.
+ */
+async function colorPoints(L, lc) {
+  if (!L.dbf) throw new Error(`The .DBF file was not found beside the Shape file (${lc.name}_COLOR_FIELD).`);
+  const src = openSource(L.dbf);
+  if (!L.dbfHeader) L.dbfHeader = await readDbfHeader(src, L.cpg);
+  const hd = L.dbfHeader;
+  const field = hd.fields.find((x) => x.name.toUpperCase() === lc.colorField.toUpperCase());
+  if (!field) throw new Error(`The .DBF file has no field "${lc.colorField}" (${lc.name}_COLOR_FIELD).`);
+  let values = lc.files.colors ? await readColorsFile(lc.files.colors, hd.numRecords, L.dbf.size, lc.colorField) : null;
+  L.colorSource = values ? 'colors file' : 'dbf';
+  if (!values) {
+    values = new Float64Array(hd.numRecords + 1).fill(NaN);
+    const number = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+    const reader = new SequentialReader(src, hd.headerLength);
+    for (let r = 1; r <= hd.numRecords; r++) {
+      if (!(await reader.ensure(hd.recordLength))) break;
+      const buf = reader.buf, o = reader.off;
+      reader.off += hd.recordLength;
+      if (buf[o] === 0x2a) continue;                       // Marked deleted.
+      const t = hd.decoder.decode(buf.subarray(o + field.offset, o + field.offset + field.length)).replace(/\0/g, '').trim();
+      if (number.test(t) && Number.isFinite(+t)) values[r] = +t;
+    }
+  }
+  const n = L.rec.length, ranges = lc.colorRanges;
+  const cls = new Uint8Array(n), counts = new Array(ranges.length + 1).fill(0);
+  let numbers = 0;
+  for (let i = 0; i < n; i++) {
+    const v = L.rec[i] <= hd.numRecords ? values[L.rec[i]] : NaN;
+    if (!Number.isNaN(v)) {
+      numbers++;
+      cls[i] = ranges.findIndex((g) => v >= g.lo && v < g.hi) + 1;
+    }
+    counts[cls[i]]++;
+  }
+  if (n > 0 && numbers === 0) throw new Error(`The field "${lc.colorField}" has no numbers to color by (${lc.name}_COLOR_FIELD).`);
+  const next = [];                                          // Where each range starts in the order.
+  counts.reduce((sum, c, k) => { next[k] = sum; return sum + c; }, 0);
+  const order = new Int32Array(n);
+  for (let i = 0; i < n; i++) order[next[cls[i]]++] = i;
+  L.cls = cls;
+  L.drawOrder = order;
+  L.rangeColors = ranges.map((g) => g.color);
+  L.otherPoints = counts[0];
+  L.classCounts = counts;
+}
+
+/** The values file (its layout is described in ColorRanges.vb), or null when it does not match the .DBF or the field. */
+async function readColorsFile(desc, numRecords, dbfSize, field) {
+  try {
+    const src = openSource(desc);
+    const buf = await src.read(0, src.size);
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    if (String.fromCharCode(...u8.subarray(0, 8)) !== 'DMCOLOR1') return null;
+    if (dv.getInt32(8, true) !== numRecords || dv.getFloat64(12, true) !== dbfSize) return null;
+    const start = 24 + dv.getInt32(20, true);
+    if (String.fromCharCode(...u8.subarray(24, start)) !== field.toUpperCase()) return null;
+    if (buf.byteLength !== start + 8 * numRecords) return null;
+    const values = new Float64Array(numRecords + 1).fill(NaN);
+    for (let r = 1; r <= numRecords; r++) values[r] = dv.getFloat64(start + 8 * (r - 1), true);
+    return values;
+  } catch {
+    return null;                                            // Unreadable: use the .DBF.
+  }
 }
 
 /** The Web Mercator box that encloses a Lat/Lon box (its edges stay straight), plus 1 m. */
@@ -884,8 +958,8 @@ function stampPoints(ctx, L, v, dot, color, shape) {
 
   const img = ctx.getImageData(0, 0, w, h);
   const px = new Uint32Array(img.data.buffer);      // 0xAABBGGRR (little-endian).
-  const cr = color[0], cg = color[1], cb = color[2];
-  const solid = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+  let cr = color[0], cg = color[1], cb = color[2];
+  let solid = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
   const kx = v.kx * SUB, ky = v.ky * SUB, ox = v.ox * SUB, oy = v.oy * SUB;
   const lim = (half + 1) * SUB;
   const gridW = w * SUB + 2 * lim + 1, gridH = h * SUB + 2 * lim + 1;
@@ -893,7 +967,16 @@ function stampPoints(ctx, L, v, dot, color, shape) {
   const xy = L.xy, count = xy.length / 2;
   const maxQx = w * SUB + lim, maxQy = h * SUB + lim;
 
-  for (let i = 0; i < count; i++) {
+  const order = L.drawOrder;
+  let shownClass = -1;
+  for (let p = 0; p < count; p++) {
+    const i = order ? order[p] : p;
+    if (order && L.cls[i] !== shownClass) {                 // COLOR_RANGES: the next range, drawn over the ones before it.
+      shownClass = L.cls[i];
+      [cr, cg, cb] = shownClass === 0 ? color : L.rangeColors[shownClass - 1];
+      solid = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+      done.fill(0);
+    }
     const qx = ox + xy[2 * i] * kx, qy = oy - xy[2 * i + 1] * ky;
     if (!(qx >= -lim && qy >= -lim && qx < maxQx && qy < maxQy)) continue;
     const ix = Math.round(qx), iy = Math.round(qy);

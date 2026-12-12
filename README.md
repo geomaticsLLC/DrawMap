@@ -127,6 +127,29 @@ LAYER3_FILL_OPACITY=40
 A fill hides the layers drawn under it. Lower layer numbers are drawn on top, so a filled
 layer is usually the last one.
 
+### Points colored by value (COLOR_FIELD)
+
+The symbols of a point layer can be colored by the number in one of its .DBF fields (all versions):
+
+```
+LAYER1_COLOR_FIELD=ELEV
+LAYER1_COLOR_RANGES=0-100:BLUE, 100-500:GREEN, 500-1000:ORANGE, 1000+:RED
+```
+
+| Setting | Meaning |
+|---|---|
+| `LAYERn_COLOR_FIELD` | The field with the numbers. Point layers only. |
+| `LAYERn_COLOR_RANGES` | The ranges and their colors, separated by commas. A range includes its lower number but not its upper one, so 100 is green here. `1000+` is 1000 and over; `<0` is under 0. Colors are written like `SYMBOL_COLOR`. Ranges may not overlap. |
+
+Points whose value is blank, not a number or in no range keep `SYMBOL_COLOR`. The legend lists the
+ranges under the layer's name, with "other" for those points. The symbol and its size stay the
+same for the whole layer. Where points cover each other, the highest range is drawn on top.
+
+The Windows version writes the field's values to a small file, `<shape name>.colors`, beside the
+Shape file. Copy it to the data folder with the Shape files, and the web versions read it instead
+of the whole .DBF file. Without it they read the .DBF file. The ranges and colors are not in the
+file, so you can change them without making it again.
+
 ### Labels along lines (LABEL_FIELDS)
 
 A line layer can show labels, such as street names, when you zoom in (both versions):

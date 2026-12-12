@@ -9,8 +9,8 @@
 //   routeTest  {n}                       -> {lines}  counts and timings only, never street names
 //   driveTimeTest {n}                    -> {lines}  counts and timings only
 
-import { parseGraph, Router, FLAG_EXCLUDED } from './routing.js?v=74';
-import { utmToLatLon, latLonToUtm } from './geo.js?v=74';
+import { parseGraph, Router, FLAG_EXCLUDED } from './routing.js?v=75';
+import { utmToLatLon, latLonToUtm } from './geo.js?v=75';
 
 const MAX_SNAP_METERS = 1000;         // A click farther than this from every drivable road is refused.
 let graph = null, router = null, zone = 0;

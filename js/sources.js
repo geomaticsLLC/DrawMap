@@ -155,7 +155,7 @@ export async function readText(desc) {
 /**
  * Find a Shape file named in the configuration and the files beside it.  Only the file name
  * counts: it is looked for in the folder, then its subfolders (breadth first, MAX_DEPTH levels).
- * Returns {folderPath, shp, shx, dbf, prj, cpg, labels} (descriptors; missing ones are null) or null.
+ * Returns {folderPath, shp, shx, dbf, prj, cpg, labels, colors} (descriptors; missing ones are null) or null.
  */
 const MAX_DEPTH = 3;
 const MAX_FOLDERS = 2000;
@@ -181,6 +181,7 @@ export async function findShapeFile(root, shapePath, cache) {
           prj: await companion('.prj'),
           cpg: await companion('.cpg'),
           labels: await companion('.labels'),   // Names file for LABEL_FIELDS (written by the Windows DrawMap).
+          colors: await companion('.colors'),   // Values file for COLOR_FIELD (written by the Windows DrawMap).
         };
       }
       for (const e of entries) {

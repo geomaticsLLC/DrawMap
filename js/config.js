@@ -10,6 +10,11 @@
 //   LAYERn_SYMBOL_SIZE_MM  Symbol size, or line width for LINE, in millimeters (default 1).
 //   LAYERn_SYMBOL_COLOR    Color name (RED, DarkGreen, PALE YELLOW ...), #RRGGBB, or R,G,B.
 //                          LAYERn_SYNBOL_COLOR is accepted too.  Default RED.
+//   LAYERn_COLOR_FIELD     Point layers: color the symbols by the number in this DBF field.
+//   LAYERn_COLOR_RANGES    Its ranges and their colors, e.g. 0-100:BLUE, 100-500:GREEN, 500+:RED.  A
+//                          range includes its lower number but not its upper one; 500+ is 500 and
+//                          over, <0 is under 0.  Other points keep SYMBOL_COLOR.  The highest
+//                          range is drawn on top, and the legend lists the ranges.
 //   LAYERn_FILL_COLOR      Polygon layers: fill color, written the same way (default: no fill).
 //                          The outline is still drawn on top in SYMBOL_COLOR; holes stay empty.
 //   LAYERn_FILL_OPACITY    Opacity of the fill in percent, 0 to 100 (default 100 = solid).
@@ -67,7 +72,7 @@ const ROUTING_KEYS = ['ROADS_SHAPEFILE', 'GRAPH_FILE', 'SPEED_FIELD', 'ONEWAY_FI
   'DEFAULT_SPEED_MPH', 'SNAP_TOLERANCE_M', 'TEST_ROUTES'];
 const FIXED_KEYS = ['NUM_LAYERS_TO_DISPLAY', 'NUM_LAYERS', 'WORKING_FOLDER', 'LOWER_LEFT_LAT_LON',
   'UPPER_RIGHT_LAT_LON', 'MAP_BACKGROUND_COLOR', 'STREET_SUFFIX_FILE', ...ROUTING_KEYS];
-const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT|_LOOKUP_SUFFIX|_ADDRESS_RANGES|_ADDRESS_STREET|_ADDRESS_TOWN|_ADDRESS_LABEL|_ADDRESS_ORDER|_LABEL_FIELDS|_LABEL_SCALE)?$/i;
+const LAYER_KEY = /^LAYER(\d+)(_CREATE_SIDX|_SYMBOL_TYPE|_SYMBOL_SIZE_MM|_SYMBOL_COLOR|_SYNBOL_COLOR|_COLOR_FIELD|_COLOR_RANGES|_FILL_COLOR|_FILL_OPACITY|_LOOKUP_FIELDS|_LOOKUP_SEARCH|_LOOKUP_LABEL|_LOOKUP_ORDER|_LOOKUP_SORT|_LOOKUP_SUFFIX|_ADDRESS_RANGES|_ADDRESS_STREET|_ADDRESS_TOWN|_ADDRESS_LABEL|_ADDRESS_ORDER|_LABEL_FIELDS|_LABEL_SCALE)?$/i;
 
 /**
  * Parse the configuration text.  Returns
@@ -336,6 +341,18 @@ function readLayer(n, value, errors) {
     else errors.push(`${key}_SYMBOL_COLOR must be a color name, #RRGGBB, or R,G,B (found "${c}").`);
   }
 
+  // LAYERn_COLOR_FIELD and LAYERn_COLOR_RANGES (point layers; the field is checked when the layer is loaded).
+  layer.colorField = '';
+  layer.colorRanges = [];
+  const colorFields = fieldList('_COLOR_FIELD'), rangeText = value(`${key}_COLOR_RANGES`);
+  if (colorFields.length > 1) errors.push(`${key}_COLOR_FIELD must be one field.`);
+  else if (colorFields.length === 1 && rangeText.length === 0) errors.push(`${key}_COLOR_FIELD needs ${key}_COLOR_RANGES.`);
+  else if (rangeText.length > 0 && value(`${key}_COLOR_FIELD`).length === 0) errors.push(`${key}_COLOR_RANGES needs ${key}_COLOR_FIELD.`);
+  if (rangeText.length > 0) {
+    layer.colorRanges = readColorRanges(`${key}_COLOR_RANGES`, rangeText, errors);
+    if (colorFields.length === 1) layer.colorField = colorFields[0];
+  }
+
   // LAYERn_FILL_COLOR and LAYERn_FILL_OPACITY (polygon layers; checked when the layer is loaded).
   layer.fill = null;
   layer.fillOpacity = 1;
@@ -352,6 +369,41 @@ function readLayer(n, value, errors) {
     else errors.push(`${key}_FILL_COLOR must be a color name, #RRGGBB, or R,G,B (found "${fc}").`);
   }
   return layer;
+}
+
+/**
+ * A COLOR_RANGES setting, e.g. "0-100:BLUE, 100-500:GREEN, 500+:RED" (the same rules as
+ * ColorRanges.vb in the Windows DrawMap)  ->  [{lo, hi, color, label}], lowest first: lo <= value < hi.
+ */
+const MAX_RANGES = 50;
+export function readColorRanges(key, text, errors) {
+  const num = '[+-]?(?:\\d+\\.?\\d*|\\.\\d+)';
+  const found = [...text.matchAll(new RegExp(`(?:^|[,;])\\s*(?:<\\s*(${num})|(${num})\\s*\\+|(${num})\\s*-\\s*(${num}))\\s*:`, 'g'))];
+  if (found.length === 0 || found[0].index !== 0) {
+    errors.push(`${key} must be ranges with colors, like 0-100:BLUE, 100-500:GREEN, 500+:RED (found "${text}").`);
+    return [];
+  }
+  const list = found.map((m, i) => {
+    let colorText = text.slice(m.index + m[0].length, i + 1 < found.length ? found[i + 1].index : text.length).trim();
+    if (i === found.length - 1) colorText = colorText.replace(/[,; ]+$/, '');
+    const r = { lo: -Infinity, hi: Infinity, color: parseColor(colorText), label: '' };
+    if (m[1] !== undefined) { r.hi = +m[1]; r.label = `under ${m[1]}`; }
+    else if (m[2] !== undefined) { r.lo = +m[2]; r.label = `${m[2]} and over`; }
+    else {
+      r.lo = +m[3];
+      r.hi = +m[4];
+      r.label = `${m[3]} - ${m[4]}`;
+      if (r.lo >= r.hi) errors.push(`${key}: the range ${r.label} must go from a lower to a higher number.`);
+    }
+    if (!r.color) errors.push(`${key}: the color of the range ${r.label} must be a color name, #RRGGBB, or R,G,B (found "${colorText}").`);
+    return r;
+  });
+  if (list.length > MAX_RANGES) errors.push(`${key} can have at most ${MAX_RANGES} ranges.`);
+  list.sort((a, b) => (a.lo < b.lo ? -1 : a.lo > b.lo ? 1 : 0));
+  for (let i = 1; i < list.length; i++) {
+    if (list[i].lo < list[i - 1].hi) errors.push(`${key}: the ranges ${list[i - 1].label} and ${list[i].label} overlap.`);
+  }
+  return list;
 }
 
 function readLatLon(key, value, errors) {
