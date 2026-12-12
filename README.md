@@ -105,7 +105,8 @@ Firefox and Safari work too, but they can't remember the folder, so you choose i
 | `WORKING_FOLDER` and `LAYERn_CREATE_SIDX` | Accepted, but ignored. |
 | `.sidx` spatial index files | Not needed. ID finds the record number directly and reads only that record from the .DBF file. |
 
-All the other settings work the same way: symbol type, size and color,
+All the other settings work the same way: symbol type (`DOT`, `SQUARE`, `TRIANGLE`,
+`DIAMOND`, `CROSS` or `STAR` for points), size and color,
 `MAP_BACKGROUND_COLOR`, and `LOWER_LEFT_LAT_LON` / `UPPER_RIGHT_LAT_LON` (leave both out to
 draw the whole files).
 
