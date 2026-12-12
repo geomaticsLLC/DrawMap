@@ -5,7 +5,7 @@
 //   LAYERn                 Shape file of layer n (.SHP; its .SHX, .DBF and .PRJ beside it).
 //                          In the web app only the file name counts: the file is looked for in
 //                          the opened folder and its subfolders.
-//   LAYERn_SYMBOL_TYPE     Points: DOT, SQUARE, TRIANGLE, DIAMOND or CROSS (default DOT).
+//   LAYERn_SYMBOL_TYPE     Points: DOT, SQUARE, TRIANGLE, DIAMOND, CROSS or STAR (default DOT).
 //                          Lines and polygons: LINE (the default).
 //   LAYERn_SYMBOL_SIZE_MM  Symbol size, or line width for LINE, in millimeters (default 1).
 //   LAYERn_SYMBOL_COLOR    Color name (RED, DarkGreen, PALE YELLOW ...), #RRGGBB, or R,G,B.
@@ -60,7 +60,7 @@
 
 export const CONFIG_FILE_NAME = 'DrawMap_LinesAndPoints.cfg';
 const MAX_LAYERS = 50;
-export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'LINE'];
+export const SYMBOLS = ['DOT', 'SQUARE', 'TRIANGLE', 'DIAMOND', 'CROSS', 'STAR', 'LINE'];
 
 const ROUTING_KEYS = ['ROADS_SHAPEFILE', 'GRAPH_FILE', 'SPEED_FIELD', 'ONEWAY_FIELD', 'ONEWAY_FORWARD',
   'ONEWAY_BACKWARD', 'CLASS_FIELD', 'NAME_FIELDS', 'EXCLUDED_CLASSES', 'PENALTY_CLASSES', 'PENALTY_FACTOR',
@@ -314,7 +314,7 @@ function readLayer(n, value, errors) {
       layer.symbolType = t.toUpperCase();
       layer.symbolTypeGiven = true;
     } else {
-      errors.push(`${key}_SYMBOL_TYPE must be DOT, SQUARE, TRIANGLE, DIAMOND, CROSS or LINE (found "${t}").`);
+      errors.push(`${key}_SYMBOL_TYPE must be DOT, SQUARE, TRIANGLE, DIAMOND, CROSS, STAR or LINE (found "${t}").`);
     }
   }
 

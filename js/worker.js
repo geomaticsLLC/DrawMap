@@ -7,7 +7,7 @@
 // Coordinates follow the desktop DrawMap: X = Lon, Y = Lat; Shape files in UTM are converted
 // with the zone from the .PRJ file (zone 19 if none); a pair is UTM when Y > 90 and |X| > 180.
 
-import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=73';
+import { utmZoneFromPrj, utmToLatLon, latLonToUtm, isUtm, isWebMercatorPrj, webMercatorToLatLon, latLonToWebMercator, transverseMercatorFromPrj, tmToLatLon, latLonToTm } from './geo.js?v=74';
 
 const WHOLE_WORLD = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
 const CHUNK = 8 * 1024 * 1024;          // Bytes read from a Shape file at a time.
@@ -195,7 +195,7 @@ async function loadLayer(lc, box, whole, progress) {
   } else if (L.isLine && lc.symbolType !== 'LINE') {
     throw new Error(`${lc.name}_SYMBOL_TYPE must be LINE for a ${shapeName} layer (found ${lc.symbolType}).`);
   } else if (!L.isLine && lc.symbolType === 'LINE') {
-    throw new Error(`${lc.name}_SYMBOL_TYPE LINE cannot be used for a POINT layer; use DOT, SQUARE, TRIANGLE, DIAMOND or CROSS.`);
+    throw new Error(`${lc.name}_SYMBOL_TYPE LINE cannot be used for a POINT layer; use DOT, SQUARE, TRIANGLE, DIAMOND, CROSS or STAR.`);
   }
 
   const reader = new SequentialReader(src, 100);
@@ -848,6 +848,12 @@ function drawSymbol(ctx, shape, x, y, size) {
     case 'CROSS':
       ctx.lineWidth = Math.max(2, size / 5);
       ctx.moveTo(x - h, y); ctx.lineTo(x + h, y); ctx.moveTo(x, y - h); ctx.lineTo(x, y + h); ctx.stroke(); return;
+    case 'STAR':                           // Five points, one straight up; the inner corners are at 0.4 of the radius.
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 ? h * 0.4 : h, a = (i * 36 - 90) * Math.PI / 180;
+        ctx.lineTo(x + r * Math.cos(a), y + r * Math.sin(a));
+      }
+      ctx.closePath(); ctx.fill(); return;
     default: ctx.ellipse(x, y, h, h, 0, 0, 2 * Math.PI); ctx.fill();
   }
 }
